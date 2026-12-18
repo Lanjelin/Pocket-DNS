@@ -4,7 +4,9 @@ Written 2026-12-18. Status: experimental app + UDP/TCP tunnel implemented;
 not a verified or production-ready VPN. See BUILDING.md and Reports/2026-12-18.md.
 Working name: Pocket Unbound (public name/trademark availability not checked).
 
-Version 0.2 adds lwIP-backed TCP DNS; see Reports/TCP-0.2.md.
+Version 0.3 adds network-aware recursive egress with IPv6 health gating and
+experimental OS-discovered NAT64 egress; see Reports/IPv6-0.3.md.
+Version 0.2 added lwIP-backed TCP DNS; see Reports/TCP-0.2.md.
 The user reports 415 successful queries plus browsing and Wi-Fi/cellular switching
 on 0.1. This is valuable smoke-test evidence, not full reliability validation.
 
@@ -183,7 +185,10 @@ F. Distribution review, dependency audit, privacy policy and broader device test
   development identity; Xcode obtained explicit app/extension provisioning profiles.
 - Physical iPhone installation succeeded. No VPN was enabled and no saved
   Wi-Fi/cellular DNS settings or firewall settings were changed.
-- Prototype recursive egress is IPv4-only; see BUILDING.md for measured limitations.
+- Version 0.3 selects recursive egress from network capabilities, probes IPv6
+  before using dual-stack transport, and can use an OS-discovered NAT64 prefix.
+  Native IPv6/NAT64 on a real iPhone remains unverified; no DNS64 client-answer
+  synthesis is implemented. See BUILDING.md and Reports/IPv6-0.3.md.
 
 ## References
 - https://github.com/NLnetLabs/unbound

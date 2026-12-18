@@ -7,12 +7,25 @@ libraries. The library uses pthread async mode, never fork mode. There is no
 upstream forwarder, resolv.conf import, telemetry or public blocklist download.
 
 The tunnel routes only two synthetic DNS destinations. Ordinary IP traffic
-is not forwarded. Its UDP adapter accepts IPv4 and IPv6 client packets, but
-**recursive egress is IPv4-only in this spike**. IPv6-only/NAT64 networks are
-not supported/tested. This choice follows an observed validation timeout when
-IPv6 recursive egress was enabled on the Mac test network; it is not a claim
-that Unbound cannot support IPv6. Proper path-aware address-family support is
-required before release.
+is not forwarded. Its UDP adapter accepts IPv4 and IPv6 client packets. Version 0.3 uses
+`NWPathMonitor` to select recursive transport:
+
+- IPv4 path: IPv4 recursion.
+- Dual stack: retain IPv4 while probing direct IPv6 root DNS (two numeric root
+  endpoints, bounded to 1.5 seconds each). Enable IPv6 only on a valid reply;
+  IPv4 stays preferred. A later dual-stack query timeout causes a deferred
+  IPv4-only context rebuild and retry, retaining DNSSEC validation.
+- IPv6 only: native IPv6, with optional NAT64 egress discovered through Darwin
+  IPv4-literal synthesis. Verify both 192.0.0.170/.171 synthesized addresses and
+  all six RFC6052 prefix lengths; never assume the well-known prefix. Missing
+  discovery is visible in diagnostics; IPv4-only authoritative servers may fail.
+- Offline: cancel pending work and fail explicitly; recover on the next path.
+
+The adapter does **not** synthesize DNS64 AAAA answers for client apps. NAT64
+**resolver egress** is not full IPv6-only iPhone compatibility. Native IPv6 and
+NAT64 end-to-end remain unverified on the actual phone/lab network. Capability
+flags and a successful probe are samples, not guarantees of every server's
+reachability. No public forwarder is imported or silently substituted.
 
 TCP client DNS is implemented in version 0.2 using lwIP 2.2.1's raw API,
 serialized on the tunnel state queue. UDP answers still respect their advertised
@@ -23,7 +36,7 @@ pipelining, retransmission and half-close. Extreme pipelining exceeding the
 bounded input buffer is rejected; it is not unlimited buffering.
 
 IP fragments/IPv6 extension headers, most EDNS options, Checking Disabled and
-non-IN questions remain unsupported. Recursive egress remains IPv4-only.
+non-IN questions remain unsupported. See the network policy above for egress.
 These limitations can still cause failures; this is an opt-in extended-test
 build, not production-ready DNS. Trust-anchor rotation, energy measurements,
 real-device TCP and overnight testing remain open.
@@ -124,7 +137,8 @@ killed or system installation changed to work around that.
 ## Release gates still open
 - Physical-device TCP/fallback validation (UDP smoke-tested by user), full EDNS
   semantics and correct filtering of DNSSEC records for non-DO clients.
-- IPv6-only/NAT64 support, path changes, captive portals, sleep/wake,
+- Real-device native IPv6/NAT64 egress, DNS64 client compatibility, path changes,
+  captive portals, sleep/wake,
   cancellation/start-stop races, memory/energy measurements and overnight tests.
 - Persistent RFC5011 trust-anchor maintenance; the bundled IANA DS records are
   bootstrap material, not a permanent unattended trust-anchor update solution.
@@ -154,3 +168,41 @@ After installation, stop/start the VPN manually so the new extension loads.
 On the phone, test `dig +tcp @198.18.0.1 example.com` and a large DNSSEC
 answer using TCP. Verify `tcpAccepted` increments in tunnel diagnostics.
 A Mac querying 198.18.0.1 does not test the phone's tunnel.
+
+## Network-aware egress tests — version 0.3
+
+On the build Mac, run `Scripts/test-network.sh` after building macOS dependencies.
+This covers policy selection, RFC6052 prefix extraction/rejection, actual
+libunbound options, lifecycle cancellation/recovery, in-flight query migration,
+exactly-once callbacks, deferred timeout fallback, live monitored DNSSEC/AAAA,
+and TCP wire regressions. Debug-only lifecycle injection hooks are absent from
+Release. `NWPathMonitor` and resolver/TCP state do not share mutable state across
+queues; diagnostics are collected asynchronously.
+
+Network updates are debounced 300 ms. Replacing a context resets its caches and
+resubmits outstanding requests, avoiding old-network sockets/reachability data.
+Results from obsolete NAT64 discovery are ignored using a path revision.
+Darwin `getaddrinfo` runs off the resolver queue, but the OS call is not itself
+cancellable. NAT64 options are missing from libunbound 1.26.3's programmatic
+setter: a validated, mode-0600 temporary config is parsed then unlinked. No
+persistent config, resolv.conf or forwarder is read. Failure is explicit.
+
+The Mac's current IPv6 path cannot reach the probed public root DNS servers.
+A raw dual-stack smoke test reproduced the invalid-DNSSEC timeout. The monitored
+resolver gates that IPv6 path off and passes all live smoke cases. This does not
+constitute a positive native IPv6 or NAT64 connectivity test.
+
+Unsigned iPhone builds (no provisioning or installation):
+
+```sh
+for config in Debug Release; do
+  xcodebuild -project PocketResolver.xcodeproj -scheme PocketResolver \
+    -sdk iphoneos -configuration "$config" -derivedDataPath DerivedDataIPv6 \
+    CODE_SIGNING_ALLOWED=NO build
+done
+```
+
+Deep Dig is not a full dig shell. Its documented query is
+`example.com A @198.18.0.1`; `dig +tcp ...` was parsed as a hostname. Do not
+repeat that as a Deep Dig TCP test. A terminal dig invocation remains valid,
+or add an explicit in-app TCP probe in a future milestone.
