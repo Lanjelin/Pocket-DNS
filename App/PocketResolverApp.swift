@@ -15,7 +15,7 @@ struct PocketResolverApp: App {
 
 @MainActor
 final class TunnelModel: ObservableObject {
-    @Published var status = "Loading"
+    @Published private(set) var status: TunnelStatus = .loading
     @Published var detail = ""
     @Published var probe = "Not run"
     @Published var diagnostics = ""
@@ -25,6 +25,7 @@ final class TunnelModel: ObservableObject {
     var resolverProbeRunning: Bool { probeEngine != nil }
     var tunnelConnected: Bool { manager?.connection.status == .connected }
     private var manager: NETunnelProviderManager?
+    private var didLoad = false
     private var observer: NSObjectProtocol?
     private var probeEngine: Resolver?
     private let providerID = "local.pocketresolver.app.tunnel"
@@ -43,21 +44,23 @@ final class TunnelModel: ObservableObject {
             Task { @MainActor in
                 if let error { self.detail = error.localizedDescription }
                 self.manager = managers?.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == self.providerID }
+                self.didLoad = true
                 self.updateStatus()
             }
         }
     }
     private func updateStatus() {
+        guard didLoad else { return }
         switch manager?.connection.status ?? .invalid {
-        case .connected: status = "Active · experimental"
-        case .connecting: status = "Starting"
-        case .disconnecting: status = "Stopping"
-        case .reasserting: status = "Reconnecting"
-        default: status = "Off"
+        case .connected: status = .active
+        case .connecting: status = .starting
+        case .disconnecting: status = .stopping
+        case .reasserting: status = .reconnecting
+        default: status = .off
         }
     }
     func enable() {
-        guard !busy else { return }
+        guard !busy, status == .off else { return }
         busy = true; detail = ""
         let m = manager ?? NETunnelProviderManager()
         let proto = NETunnelProviderProtocol()
@@ -82,7 +85,11 @@ final class TunnelModel: ObservableObject {
             }
         }
     }
-    func disable() { manager?.connection.stopVPNTunnel() }
+    func disable() {
+        detail = ""
+        manager?.connection.stopVPNTunnel()
+        updateStatus()
+    }
     /// Sends a command to the running extension; nil when the VPN is not connected.
     func message(_ text: String) async -> Data? {
         guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else { return nil }
@@ -144,49 +151,172 @@ private final class ProbeResults: @unchecked Sendable {
     func text() -> String { lock.lock(); defer { lock.unlock() }; return lines.sorted().joined(separator: "\n") }
 }
 
+enum TunnelStatus {
+    case loading, off, starting, active, reconnecting, stopping
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .loading: "Checking status"
+        case .off: "DNS is off"
+        case .starting: "Starting DNS"
+        case .active: "DNS is active"
+        case .reconnecting: "Reconnecting"
+        case .stopping: "Stopping DNS"
+        }
+    }
+
+    var subtitle: LocalizedStringKey {
+        switch self {
+        case .active: "Unbound is resolving DNS on this iPhone."
+        case .off: "Use Unbound for on-device DNS resolution."
+        default: "Pocket Unbound uses a local VPN for DNS only."
+        }
+    }
+
+    var isChanging: Bool {
+        switch self {
+        case .loading, .starting, .reconnecting, .stopping: true
+        case .active, .off: false
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var model: TunnelModel
     @State private var confirm = false
+
+    private var displayedStatus: TunnelStatus { model.busy ? .starting : model.status }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("On-device recursive DNS") {
-                    Label(model.status, systemImage: "network.badge.shield.half.filled")
-                    Text("Unbound resolves directly from this iPhone. No home server or upstream DNS service.")
-                    Button("Enable experimental local VPN") { confirm = true }.disabled(model.busy)
-                    Button("Stop local VPN", role: .destructive) { model.disable() }
-                    if !model.detail.isEmpty { Text(model.detail).foregroundStyle(.red) }
+                Section {
+                    statusCard
                 }
-                Section("Prototype limitations") {
-                    Text("UDP and TCP DNS with network-aware IPv4/IPv6 recursion. IPv6 is probed before enabling dual-stack egress. IPv6-only NAT64 egress is experimental; DNS64 answer synthesis is not implemented. Real-device IPv6 and overnight reliability remain unverified. Some lookups may fail while enabled.")
-                    Text("This is not a traffic-encryption VPN. DNSSEC authenticates answers; recursive DNS traffic is not encrypted. Apps with their own DNS may bypass it.")
-                    Text("Saved Wi-Fi/cellular DNS settings are not overwritten. The active VPN temporarily selects its local DNS destination.")
+
+                Section {
+                    NavigationLink { FiltersView() } label: {
+                        Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                } footer: {
+                    Text("Browse blocklists, add custom rules, and see recent queries.")
                 }
-                Section("Resolver spike — no VPN needed") {
-                    Button("Test recursion and DNSSEC") { model.runProbe() }.disabled(model.verificationRunning)
-                    Text(model.probe).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                }
-                Section("Verification") {
-                    Text("Tests TCP through the active tunnel, then fresh IPv4-only and IPv6-only recursion plus DNSSEC. No VPN is started automatically. May take three minutes; keep the app open and avoid switching networks.")
-                    Button("Run verification") { model.runVerification() }.disabled(model.verificationRunning)
-                    Text(model.verification).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                }
-                Section("Tunnel diagnostics — counters only") {
-                    Button("Refresh counters") { model.refreshDiagnostics() }
-                    Text(model.diagnostics.isEmpty ? "No query history is recorded." : model.diagnostics)
-                        .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                }
-                Section("Filtering") {
-                    NavigationLink { FiltersView() } label: { Label("Blocklists and custom rules", systemImage: "line.3.horizontal.decrease.circle") }
+                Section {
+                    Text("The local VPN handles DNS only. It does not encrypt your traffic.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
                 }
             }
             .navigationTitle("Pocket Unbound")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        DebugView()
+                    } label: {
+                        Label("Debug", systemImage: "ladybug").labelStyle(.iconOnly)
+                    }
+                    .accessibilityLabel("Debug")
+                }
+            }
             .alert("Enable experimental DNS?", isPresented: $confirm) {
                 Button("Enable") { model.enable() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This replaces the active VPN and may interrupt DNS. Use Stop local VPN or iOS Settings → VPN to restore normal DNS. Not ready for daily use.")
+                Text("This may replace the active VPN and interrupt DNS. Use Stop DNS or iOS Settings → VPN to restore normal DNS.")
             }
         }
+    }
+
+    private var statusCard: some View {
+        let state = displayedStatus
+        let active = state == .active
+        return VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(active ? Color.green.opacity(0.15) : Color.secondary.opacity(0.12))
+                    .frame(width: 76, height: 76)
+                if state.isChanging {
+                    ProgressView()
+                } else {
+                    Image(systemName: active ? "checkmark.shield.fill" : "power")
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(active ? Color.green : Color.secondary)
+                }
+            }
+            .accessibilityHidden(true)
+
+            VStack(spacing: 6) {
+                Text(state.title)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text(state.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+
+            if state == .off {
+                Button { confirm = true } label: {
+                    Label("Enable DNS", systemImage: "power").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            } else if active || state == .reconnecting || (state == .starting && !model.busy) {
+                Button { model.disable() } label: {
+                    Label("Stop DNS", systemImage: "stop.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .controlSize(.large)
+            }
+
+            if !model.detail.isEmpty {
+                Text(model.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: 440)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
+    }
+}
+
+private struct DebugView: View {
+    @EnvironmentObject var model: TunnelModel
+
+    var body: some View {
+        Form {
+            Section("Tunnel diagnostics") {
+                Button("Refresh counters") { model.refreshDiagnostics() }
+                output(model.diagnostics.isEmpty ? "No counters loaded." : model.diagnostics)
+            }
+            Section("Verification") {
+                Text("Tests TCP through the active tunnel, then fresh IPv4-only and IPv6-only recursion plus DNSSEC. No VPN is started automatically. May take three minutes; keep the app open and avoid switching networks.")
+                Button("Run verification") { model.runVerification() }
+                    .disabled(model.verificationRunning || model.resolverProbeRunning)
+                output(model.verification)
+            }
+            Section("Resolver test — no VPN needed") {
+                Button("Test recursion and DNSSEC") { model.runProbe() }
+                    .disabled(model.verificationRunning || model.resolverProbeRunning)
+                output(model.probe)
+            }
+            Section("Limitations") {
+                Text("IPv6-only NAT64 egress is experimental; DNS64 answer synthesis is not implemented. Long-running reliability is still being tested. Some lookups may fail while enabled.")
+                Text("DNSSEC authenticates answers, but recursive DNS traffic is not encrypted. Apps with their own DNS may bypass the local resolver.")
+                Text("Saved Wi-Fi and cellular DNS settings are not overwritten. The active VPN temporarily selects its local DNS destination.")
+            }
+        }
+        .navigationTitle("Debug")
+    }
+
+    private func output(_ text: String) -> some View {
+        Text(text)
+            .font(.system(.footnote, design: .monospaced))
+            .textSelection(.enabled)
     }
 }

@@ -33,7 +33,7 @@ main=obj('main-group','PBXGroup',children=list(refs.values())+[header,keyref,not
 common={
  'SDKROOT':'iphoneos','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator','IPHONEOS_DEPLOYMENT_TARGET':'17.0',
  'SWIFT_VERSION':'5.0','CLANG_ENABLE_MODULES':'YES','CODE_SIGN_STYLE':'Automatic',
- 'CURRENT_PROJECT_VERSION':'6','MARKETING_VERSION':'0.4.0','TARGETED_DEVICE_FAMILY':'1,2',
+ 'CURRENT_PROJECT_VERSION':'7','MARKETING_VERSION':'0.4.1','TARGETED_DEVICE_FAMILY':'1,2',
  'HEADER_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/ResolverBridge','$(SRCROOT)/TCPBridge','$(SRCROOT)/Vendor/lwip-STABLE-2_2_1_RELEASE/src/include','$(SRCROOT)/Vendor/$(PLATFORM_NAME)/include'],
  'LIBRARY_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/Vendor/$(PLATFORM_NAME)/lib'],
  'OTHER_LDFLAGS':['$(inherited)','-lunbound','-lssl','-lcrypto','-lexpat'],
