@@ -19,6 +19,13 @@ final class Resolver: @unchecked Sendable {
     private var ipv6Probe: IPv6Probe?
     private var ipv6Health = "not probed"
     private var fallbackScheduled = false
+    private var watchdog = ResolverWatchdog()
+    private var recoveryPending = false
+    private let onEvent: ((StabilityEvent.Kind) -> Void)?
+
+    init(onEvent: ((StabilityEvent.Kind) -> Void)? = nil) {
+        self.onEvent = onEvent
+    }
     private var started = false
     private var replacing = false
     private var anchors = ""
@@ -74,6 +81,15 @@ final class Resolver: @unchecked Sendable {
     func testApply(_ selected: EgressPolicy) {
         queue.async { [self] in guard started else { return }; apply(selected) }
     }
+    func testWatchdogTimeouts() {
+        queue.async { [self] in
+            for _ in 0..<3 {
+                nextToken &+= 1
+                requests[nextToken] = Request(name: "example.com.", type: 1, completion: { _ in })
+                deliver(nextToken, Self.failure(-102))
+            }
+        }
+    }
     func testTimeoutFirstPending() {
         queue.async { [self] in
             if let token = requests.keys.first { deliver(token, Self.failure(-102)) }
@@ -101,6 +117,8 @@ final class Resolver: @unchecked Sendable {
         let revision = pathRevision
         ipv6Probe?.cancel(); ipv6Probe = nil
         fallbackScheduled = false
+        recoveryPending = false
+        watchdog.resetEvidence()
         let selected = EgressPolicy.select(satisfied: path.status == .satisfied, ipv4: path.supportsIPv4, ipv6: path.supportsIPv6)
         // Debounce interface churn. Refresh context even if address families are
         // unchanged: sockets and cached server reachability belong to the old path.
@@ -138,8 +156,10 @@ final class Resolver: @unchecked Sendable {
         }
     }
 
-    private func apply(_ selected: EgressPolicy) {
+    private func apply(_ selected: EgressPolicy, recovery: Bool = false) {
+        watchdog.resetEvidence()
         if selected == .offline {
+            onEvent?(.pathOffline)
             usable = false; policy = selected; networkDetail = "No usable network path"
             // No old-socket retries while offline. Outstanding callers receive a
             // bounded explicit error; future queries fail immediately.
@@ -156,10 +176,25 @@ final class Resolver: @unchecked Sendable {
             if let old = context { pr_destroy(old) }
             context = new; replacing = false
             policy = selected; usable = true; networkDetail = "Network configuration applied; reachability not guaranteed"
+            if recovery { onEvent?(.resolverRebuilt) }
+            else {
+                switch selected {
+                case .ipv4: onEvent?(.ipv4)
+                case .dualStack: onEvent?(.dualStack)
+                case .ipv6(let prefix): onEvent?(prefix == nil ? .ipv6 : .nat64)
+                case .offline: break
+                }
+            }
             // pr_destroy cancelled old work without delivering it. Resubmit once
             // on the new context, preserving the client's callback and token.
             for token in Array(requests.keys) { submit(token) }
         } catch {
+            if recovery {
+                // The previous context is still intact. Keep serving with it.
+                onEvent?(.rebuildFailed)
+                return
+            }
+            onEvent?(.pathConfigurationFailed)
             usable = false
             networkDetail = "Network configuration failed: \(error.localizedDescription)"
             replacing = true
@@ -206,13 +241,37 @@ final class Resolver: @unchecked Sendable {
                 let revision = pathRevision
                 queue.async { [weak self] in
                     guard let self, self.started, self.pathRevision == revision else { return }
+                    self.onEvent?(.ipv4Fallback)
                     self.ipv6Health = "Dual-stack query timed out; retrying with IPv4 only"
                     self.apply(.ipv4)
                 }
             }
             return
         }
-        requests.removeValue(forKey: token)?.completion(answer)
+        guard let request = requests.removeValue(forKey: token) else { return }
+        if onEvent != nil {
+            if answer.error == -102, !recoveryPending,
+               watchdog.recordTimeout(at: ProcessInfo.processInfo.systemUptime) {
+                scheduleRecovery()
+            } else if answer.error == 0, !answer.bogus, answer.wire.count >= 12 {
+                // NOERROR or NXDOMAIN is a usable reply. Neither SERVFAIL nor a
+                // deliberately bogus DNSSEC response is evidence of health.
+                let rcode = answer.wire[answer.wire.startIndex + 3] & 0x0f
+                if rcode == 0 || rcode == 3 { watchdog.resetEvidence() }
+            }
+        }
+        request.completion(answer)
+    }
+
+    private func scheduleRecovery() {
+        recoveryPending = true
+        let revision = pathRevision
+        // Never delete a libunbound context inside its result callback.
+        queue.async { [weak self] in
+            guard let self, self.started, self.usable, self.pathRevision == revision else { return }
+            self.recoveryPending = false
+            self.apply(self.policy, recovery: true)
+        }
     }
 
     func diagnostics(completion: @escaping ([String: Any]) -> Void) {
@@ -225,6 +284,7 @@ final class Resolver: @unchecked Sendable {
     func stop(completion: @escaping () -> Void = {}) {
         queue.async { [self] in
             started = false; usable = false; pathRevision &+= 1
+            recoveryPending = false; watchdog = ResolverWatchdog()
             monitor?.cancel(); monitor = nil
             ipv6Probe?.cancel(); ipv6Probe = nil
             timer?.cancel(); timer = nil

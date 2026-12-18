@@ -12,7 +12,7 @@ xcrun clang -IResolverBridge -IVendor/macosx/include Tests/resolver-config.c \
 xcrun clang -c -IResolverBridge -IVendor/macosx/include ResolverBridge/ResolverBridge.c -o .build/tests/resolver.o
 xcrun clang -c -IResolverBridge ResolverBridge/NAT64.c -o .build/tests/nat64.o
 xcrun swiftc -D DEBUG -swift-version 5 -import-objc-header ResolverBridge/ResolverBridge.h \
-  Shared/Resolver.swift Shared/EgressPolicy.swift Shared/IPv6Probe.swift Shared/DNSMessage.swift \
+  Shared/Resolver.swift Shared/FilterStore.swift Shared/EgressPolicy.swift Shared/IPv6Probe.swift Shared/DNSMessage.swift \
   Tests/resolver-lifecycle.swift .build/tests/resolver.o .build/tests/nat64.o \
   -LVendor/macosx/lib -lunbound -lssl -lcrypto -lexpat -o .build/tests/resolver-lifecycle
 .build/tests/resolver-lifecycle Vendor/root.key

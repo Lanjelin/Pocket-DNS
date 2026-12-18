@@ -255,3 +255,21 @@ recursion passed, including valid DNSSEC and rejection of dnssec-failed.org. On
 home Wi-Fi, IPv4-only passed but IPv6-only failed all three queries (rcode not
 yet surfaced); cause undiagnosed, treated as network-dependent. NAT64 untested:
 cellular is dual-stack, and no NAT64 lab network is available yet (deferred).
+
+## Long-running stability diagnostics
+
+The tunnel uses real recursive queries as a passive watchdog. Three resolver
+timeouts in 60 seconds without an intervening NOERROR or NXDOMAIN reply can
+rebuild the local resolver (at most once per five minutes in the running
+tunnel). Dual-stack timeout handling still tries IPv4 first. Path changes reset
+the timeout evidence. No synthetic DNS probes or upstream forwarding are added.
+A failed watchdog rebuild keeps the existing context. The watchdog cannot
+recover an extension that was killed or a resolver queue that has stopped
+processing callbacks entirely.
+
+Debug → Stability log shows up to 64 local events, including start/stop, path
+configuration, IPv4 fallback and watchdog outcomes. It can be read with the
+tunnel off. The log excludes names, DNS packets and addresses and is excluded
+from backup. On the phone, watch for overnight failures and repeated recovery
+during lock/sleep, Wi-Fi/cellular switches and airplane mode. A connected status
+does not prove queries are succeeding.

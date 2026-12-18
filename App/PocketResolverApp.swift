@@ -159,7 +159,7 @@ enum TunnelStatus {
         case .loading: "Checking status"
         case .off: "DNS is off"
         case .starting: "Starting DNS"
-        case .active: "DNS is active"
+        case .active: "DNS tunnel is active"
         case .reconnecting: "Reconnecting"
         case .stopping: "Stopping DNS"
         }
@@ -167,7 +167,7 @@ enum TunnelStatus {
 
     var subtitle: LocalizedStringKey {
         switch self {
-        case .active: "Unbound is resolving DNS on this iPhone."
+        case .active: "iOS is routing DNS to Pocket DNS on this iPhone."
         case .off: "Resolve names directly on this device."
         default: "The local DNS tunnel is changing state."
         }
@@ -321,6 +321,7 @@ struct ContentView: View {
 }
 
 private struct DebugView: View {
+    @State private var stabilityEvents: [StabilityEvent] = []
     @EnvironmentObject var model: TunnelModel
 
     var body: some View {
@@ -328,6 +329,17 @@ private struct DebugView: View {
             Section("Tunnel diagnostics") {
                 Button("Refresh counters") { model.refreshDiagnostics() }
                 output(model.diagnostics.isEmpty ? "No counters loaded." : model.diagnostics)
+            }
+            Section("Stability log") {
+                Text("The last 64 tunnel events are kept on this device. No domains or query contents are saved.")
+                Button("Refresh event log") { stabilityEvents = StabilityLog.read().reversed() }
+                if stabilityEvents.isEmpty { Text("No events available.") }
+                ForEach(stabilityEvents) { event in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(event.label)
+                        Text(event.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             Section("Verification") {
                 Text("Tests TCP through the active tunnel, then fresh IPv4-only and IPv6-only recursion plus DNSSEC. No VPN is started automatically. May take three minutes; keep the app open and avoid switching networks.")
@@ -351,6 +363,7 @@ private struct DebugView: View {
             }
         }
         .navigationTitle("Debug")
+        .onAppear { stabilityEvents = StabilityLog.read().reversed() }
     }
 
     private func output(_ text: String) -> some View {

@@ -48,6 +48,18 @@ struct LifecycleTest {
         stop(r)
         precondition(results.snapshot().count==1 && migrated.snapshot().count==1)
         print("Resolver lifecycle: offline, recovery, in-flight AAAA migration, deferred dual-stack fallback, exactly-once callbacks PASS")
+        let rebuilt = DispatchSemaphore(value: 0)
+        let recovering = Resolver { if $0 == .resolverRebuilt { rebuilt.signal() } }
+        try recovering.testStart(anchorsPath: anchors)
+        recovering.testWatchdogTimeouts()
+        wait(rebuilt, 5)
+        precondition(status(recovering)["egress"] as? String == "IPv4")
+        let afterRebuild = DispatchSemaphore(value: 0), rebuiltResults = Results()
+        recovering.resolve("example.com.", type: 1) { rebuiltResults.add($0); afterRebuild.signal() }
+        wait(afterRebuild)
+        precondition(rebuiltResults.snapshot().count == 1 && rebuiltResults.snapshot()[0].secure)
+        stop(recovering)
+        print("Resolver watchdog: repeated timeout rebuild and DNSSEC resolution afterward PASS")
         // Real NWPathMonitor + direct IPv6 probe: no signing or VPN activation.
         let live=Resolver();try live.testStart(anchorsPath:anchors,monitorNetwork:true)
         Thread.sleep(forTimeInterval:4)

@@ -30,3 +30,23 @@ enum EgressPolicy: Equatable {
         }
     }
 }
+
+/// Passive, monotonic timeout detector. Only the tunnel enables recovery.
+struct ResolverWatchdog {
+    private var timeouts: [TimeInterval] = []
+    private var retryAfter: TimeInterval = 0
+
+    mutating func resetEvidence() { timeouts.removeAll(keepingCapacity: true) }
+
+    /// Three timeouts in a rolling minute without an intervening usable reply.
+    /// Path changes and successful replies clear evidence, but not the cooldown.
+    mutating func recordTimeout(at now: TimeInterval) -> Bool {
+        guard now >= retryAfter else { return false }
+        timeouts.removeAll { now - $0 > 60 }
+        timeouts.append(now)
+        guard timeouts.count >= 3 else { return false }
+        resetEvidence()
+        retryAfter = now + 300
+        return true
+    }
+}

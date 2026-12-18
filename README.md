@@ -91,7 +91,7 @@ Ordinary web/app traffic stays outside the tunnel.
 ## Screen sketch (illustrative labels; no fabricated live metrics)
 
     HOME
-    Pocket Resolver                  [Settings]
+    Pocket DNS                       [Settings]
     DNS: Off / Starting / Active / Degraded
     [ Enable on-device DNS                    ]
     Resolver: Unbound · Local recursion

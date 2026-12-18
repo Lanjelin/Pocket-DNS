@@ -44,9 +44,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func startTunnel(options: [String : NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        let engine = Resolver()
+        let engine = Resolver { [weak self] kind in
+            guard let self else { return }
+            self.state.async {
+                guard self.running else { return }
+                StabilityLog.record(kind)
+            }
+        }
         state.sync { loadFilter() }
-        do { try engine.start() } catch { completionHandler(error); return }
+        do { try engine.start() } catch {
+            state.sync { StabilityLog.record(.startFailed) }
+            completionHandler(error); return
+        }
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "198.18.0.1")
         let v4 = NEIPv4Settings(addresses: ["198.18.0.2"], subnetMasks: ["255.255.255.252"])
         v4.includedRoutes = [NEIPv4Route(destinationAddress: "198.18.0.1", subnetMask: "255.255.255.255")]
@@ -58,8 +67,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         dns.matchDomains = [""]; dns.matchDomainsNoSearch = true
         settings.dnsSettings = dns; settings.mtu = 1280
         setTunnelNetworkSettings(settings) { error in
-            if let error { engine.stop(); completionHandler(error); return }
             self.state.async {
+                if let error {
+                    StabilityLog.record(.startFailed)
+                    engine.stop(); completionHandler(error); return
+                }
                 self.resolver = engine; self.running = true; self.generation &+= 1
                 let pointer = Unmanaged.passUnretained(self).toOpaque()
                 guard pt_start(pointer, { ctx, bytes, size, _ in
@@ -76,12 +88,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     owner.state.async { owner.resolveTCP(data, token: token, generation: generation) }
                 }) == 0 else {
                     self.running = false; self.resolver = nil; engine.stop()
-                    completionHandler(NSError(domain: "PocketUnbound", code: 1, userInfo: [NSLocalizedDescriptionKey: "TCP stack failed to start"]))
+                    StabilityLog.record(.startFailed)
+                    completionHandler(NSError(domain: "local.pocketresolver.app.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: "TCP stack failed to start"]))
                     return
                 }
                 let timer = DispatchSource.makeTimerSource(queue: self.state)
                 timer.schedule(deadline: .now(), repeating: .milliseconds(250))
                 timer.setEventHandler { pt_tick() }; self.tcpTimer = timer; timer.resume()
+                StabilityLog.record(.started)
                 self.readPackets(generation: self.generation)
                 completionHandler(nil)
             }
@@ -150,6 +164,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         state.async {
             self.running = false; self.generation &+= 1
+            StabilityLog.record(.stopped, stopReason: reason.rawValue)
             self.tcpTimer?.cancel(); self.tcpTimer = nil; pt_stop()
             let engine = self.resolver; self.resolver = nil
             if let engine { engine.stop(completion: completionHandler) } else { completionHandler() }
@@ -167,7 +182,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let status: [String: Any] = ["blocked": self.blocked, "filterEntries": self.filter?.entryCount ?? 0,
                                        "filterLists": self.filter?.lists ?? [], "filterError": self.filterError,
                                        "accepted": self.accepted, "rejected": self.rejected, "rejectionReasons": self.rejectionReasons, "failures": self.failures,
-                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "prototype": "UDP + TCP; network-aware egress; experimental 0.4.0"]
+                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "transport": "UDP + TCP; network-aware egress"]
             if let engine = self.resolver {
                 engine.diagnostics { network in
                     let merged = status.merging(network) { _, new in new }
