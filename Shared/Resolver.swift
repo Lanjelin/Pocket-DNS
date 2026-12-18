@@ -10,8 +10,8 @@ struct ResolverAnswer {
 
 /// All Unbound calls, monitor updates and callbacks share one serial queue.
 final class Resolver: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "local.pocketresolver.unbound")
-    private let discoveryQueue = DispatchQueue(label: "local.pocketresolver.nat64")
+    private let queue = DispatchQueue(label: "local.pocketdns.unbound")
+    private let discoveryQueue = DispatchQueue(label: "local.pocketdns.nat64")
     private var context: OpaquePointer?
     private var timer: DispatchSourceTimer?
     private var monitor: NWPathMonitor?

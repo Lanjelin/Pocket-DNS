@@ -8,7 +8,7 @@
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.local.pocketresolver</string>
+		<string>group.local.pocketdns</string>
 	</array>
 </dict>
 </plist>

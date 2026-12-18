@@ -313,7 +313,7 @@
 		};
 		"02182FC9688689230E387B22" = {
 			"isa" = "PBXFileReference";
-			"path" = "App/PocketResolverApp.swift";
+			"path" = "App/PocketDNSApp.swift";
 			"sourceTree" = "<group>";
 			"lastKnownFileType" = "sourcecode.swift";
 		};
@@ -350,7 +350,7 @@
 		"36992FD9EFCC35941EC8F506" = {
 			"isa" = "PBXFileReference";
 			"explicitFileType" = "wrapper.application";
-			"path" = "PocketResolver.app";
+			"path" = "PocketDNS.app";
 			"sourceTree" = "BUILT_PRODUCTS_DIR";
 			"includeInIndex" = 0;
 		};
@@ -504,8 +504,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"CLANG_ENABLE_MODULES" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "8";
-				"MARKETING_VERSION" = "0.4.2";
+				"CURRENT_PROJECT_VERSION" = 10;
+				"MARKETING_VERSION" = 0.4.3;
 				"TARGETED_DEVICE_FAMILY" = "1,2";
 				"HEADER_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/ResolverBridge", "$(SRCROOT)/TCPBridge", "$(SRCROOT)/Vendor/lwip-STABLE-2_2_1_RELEASE/src/include", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/include" );
 				"LIBRARY_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/lib" );
@@ -513,7 +513,7 @@
 				"SWIFT_OBJC_BRIDGING_HEADER" = "ResolverBridge/ResolverBridge.h";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
 				"ENABLE_BITCODE" = "NO";
-				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketresolver.app";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketdns.app";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"INFOPLIST_FILE" = "App/Info.plist";
 				"CODE_SIGN_ENTITLEMENTS" = "App/Entitlements.plist";
@@ -532,8 +532,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"CLANG_ENABLE_MODULES" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "8";
-				"MARKETING_VERSION" = "0.4.2";
+				"CURRENT_PROJECT_VERSION" = 10;
+				"MARKETING_VERSION" = 0.4.3;
 				"TARGETED_DEVICE_FAMILY" = "1,2";
 				"HEADER_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/ResolverBridge", "$(SRCROOT)/TCPBridge", "$(SRCROOT)/Vendor/lwip-STABLE-2_2_1_RELEASE/src/include", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/include" );
 				"LIBRARY_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/lib" );
@@ -541,7 +541,7 @@
 				"SWIFT_OBJC_BRIDGING_HEADER" = "ResolverBridge/ResolverBridge.h";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
 				"ENABLE_BITCODE" = "NO";
-				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketresolver.app";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketdns.app";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"INFOPLIST_FILE" = "App/Info.plist";
 				"CODE_SIGN_ENTITLEMENTS" = "App/Entitlements.plist";
@@ -556,8 +556,8 @@
 		};
 		"874E7FD7A39CF1D6319F589D" = {
 			"isa" = "PBXNativeTarget";
-			"name" = "PocketResolver";
-			"productName" = "PocketResolver";
+			"name" = "PocketDNS";
+			"productName" = "PocketDNS";
 			"productReference" = "36992FD9EFCC35941EC8F506";
 			"productType" = "com.apple.product-type.application";
 			"buildConfigurationList" = "7A56B16A209D2A7D41DEEDB4";
@@ -807,8 +807,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"CLANG_ENABLE_MODULES" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "8";
-				"MARKETING_VERSION" = "0.4.2";
+				"CURRENT_PROJECT_VERSION" = 10;
+				"MARKETING_VERSION" = 0.4.3;
 				"TARGETED_DEVICE_FAMILY" = "1,2";
 				"HEADER_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/ResolverBridge", "$(SRCROOT)/TCPBridge", "$(SRCROOT)/Vendor/lwip-STABLE-2_2_1_RELEASE/src/include", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/include" );
 				"LIBRARY_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/lib" );
@@ -816,7 +816,7 @@
 				"SWIFT_OBJC_BRIDGING_HEADER" = "ResolverBridge/ResolverBridge.h";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
 				"ENABLE_BITCODE" = "NO";
-				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketresolver.app.tunnel";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketdns.app.tunnel";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"INFOPLIST_FILE" = "PacketTunnel/Info.plist";
 				"CODE_SIGN_ENTITLEMENTS" = "PacketTunnel/Entitlements.plist";
@@ -836,8 +836,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"CLANG_ENABLE_MODULES" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "8";
-				"MARKETING_VERSION" = "0.4.2";
+				"CURRENT_PROJECT_VERSION" = 10;
+				"MARKETING_VERSION" = 0.4.3;
 				"TARGETED_DEVICE_FAMILY" = "1,2";
 				"HEADER_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/ResolverBridge", "$(SRCROOT)/TCPBridge", "$(SRCROOT)/Vendor/lwip-STABLE-2_2_1_RELEASE/src/include", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/include" );
 				"LIBRARY_SEARCH_PATHS" = ( "$(inherited)", "$(SRCROOT)/Vendor/$(PLATFORM_NAME)/lib" );
@@ -845,7 +845,7 @@
 				"SWIFT_OBJC_BRIDGING_HEADER" = "ResolverBridge/ResolverBridge.h";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
 				"ENABLE_BITCODE" = "NO";
-				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketresolver.app.tunnel";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "local.pocketdns.app.tunnel";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"INFOPLIST_FILE" = "PacketTunnel/Info.plist";
 				"CODE_SIGN_ENTITLEMENTS" = "PacketTunnel/Entitlements.plist";

@@ -3,7 +3,7 @@ import Foundation
 import Darwin
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
-    private let state = DispatchQueue(label: "local.pocketresolver.tunnel")
+    private let state = DispatchQueue(label: "local.pocketdns.tunnel")
     private var resolver: Resolver?
     private var running = false
     private var tcpTimer: DispatchSourceTimer?
@@ -89,7 +89,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }) == 0 else {
                     self.running = false; self.resolver = nil; engine.stop()
                     StabilityLog.record(.startFailed)
-                    completionHandler(NSError(domain: "local.pocketresolver.app.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: "TCP stack failed to start"]))
+                    completionHandler(NSError(domain: "local.pocketdns.app.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: "TCP stack failed to start"]))
                     return
                 }
                 let timer = DispatchSource.makeTimerSource(queue: self.state)

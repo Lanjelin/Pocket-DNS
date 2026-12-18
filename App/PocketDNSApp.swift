@@ -2,7 +2,7 @@ import SwiftUI
 @preconcurrency import NetworkExtension
 
 @main
-struct PocketResolverApp: App {
+struct PocketDNSApp: App {
     @StateObject private var model = TunnelModel()
     @StateObject private var filters = FilterModel()
     var body: some Scene {
@@ -28,7 +28,7 @@ final class TunnelModel: ObservableObject {
     private var didLoad = false
     private var observer: NSObjectProtocol?
     private var probeEngine: Resolver?
-    private let providerID = "local.pocketresolver.app.tunnel"
+    private let providerID = "local.pocketdns.app.tunnel"
 
     init() {
         observer = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -159,7 +159,7 @@ enum TunnelStatus {
         case .loading: "Checking status"
         case .off: "DNS is off"
         case .starting: "Starting DNS"
-        case .active: "DNS tunnel is active"
+        case .active: "Local DNS active"
         case .reconnecting: "Reconnecting"
         case .stopping: "Stopping DNS"
         }
@@ -167,7 +167,7 @@ enum TunnelStatus {
 
     var subtitle: LocalizedStringKey {
         switch self {
-        case .active: "iOS is routing DNS to Pocket DNS on this iPhone."
+        case .active: "This iPhone is routing DNS through Pocket DNS."
         case .off: "Resolve names directly on this device."
         default: "The local DNS tunnel is changing state."
         }

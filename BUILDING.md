@@ -50,7 +50,7 @@ No Homebrew packages or Ruby gems need to be installed.
 python3 Scripts/generate-project.py
 ./Scripts/build-deps.sh iphoneos
 swift test
-xcodebuild -project PocketResolver.xcodeproj -scheme PocketResolver \
+xcodebuild -project PocketDNS.xcodeproj -scheme PocketDNS \
   -sdk iphoneos -configuration Debug -derivedDataPath DerivedData \
   CODE_SIGNING_ALLOWED=NO build
 ```
@@ -65,16 +65,15 @@ an XCFramework/universal distribution build.
 
 ## Signing and installation
 Use your Apple development team with Network Extensions enabled. The prototype
-has app and packet-tunnel entitlements but no App Group yet (no shared filter
-configuration exists). Team selection is intentionally not hard-coded.
+uses packet-tunnel entitlements and a shared App Group for filters and diagnostics. Team selection is intentionally not hard-coded.
 
 ```sh
-xcodebuild -project PocketResolver.xcodeproj -scheme PocketResolver \
+xcodebuild -project PocketDNS.xcodeproj -scheme PocketDNS \
   -sdk iphoneos -configuration Debug -derivedDataPath DerivedDataSigned \
   -destination 'generic/platform=iOS' DEVELOPMENT_TEAM="$TEAM_ID" \
   -allowProvisioningUpdates build
 xcrun devicectl --timeout 45 device install app --device "$DEVICE_ID" \
-  DerivedDataSigned/Build/Products/Debug-iphoneos/PocketResolver.app
+  DerivedDataSigned/Build/Products/Debug-iphoneos/PocketDNS.app
 ```
 
 On the build Mac, SSH signing failed with `errSecInternalComponent`; the same build
@@ -111,10 +110,10 @@ It never enables the VPN or exports real query history.
 
 ```sh
 xcrun devicectl --timeout 25 device process launch --device "$DEVICE_ID" \
-  local.pocketresolver.app -- --resolver-smoke
+  local.pocketdns.app -- --resolver-smoke
 # Once the on-screen test finishes:
 xcrun devicectl --timeout 25 device copy from --device "$DEVICE_ID" \
-  --domain-type appDataContainer --domain-identifier local.pocketresolver.app \
+  --domain-type appDataContainer --domain-identifier local.pocketdns.app \
   --source Documents/resolver-smoke.json --destination .build/iphone-smoke.json
 ```
 
@@ -196,7 +195,7 @@ Unsigned iPhone builds (no provisioning or installation):
 
 ```sh
 for config in Debug Release; do
-  xcodebuild -project PocketResolver.xcodeproj -scheme PocketResolver \
+  xcodebuild -project PocketDNS.xcodeproj -scheme PocketDNS \
     -sdk iphoneos -configuration "$config" -derivedDataPath DerivedDataIPv6 \
     CODE_SIGNING_ALLOWED=NO build
 done
@@ -244,8 +243,7 @@ on-phone verification results remain untested. No signing or installation done.
 
 At the user's subsequent explicit deployment request, 0.3.1 build 5 was signed
 on the build Mac through remote exec and installed successfully on the paired physical
-iPhone using SSH devicectl (installation receipt confirmed bundle ID
-`local.pocketresolver.app`). The agent did not launch the app, enable or restart
+iPhone using SSH devicectl (installation receipt confirmed). The agent did not launch the app, enable or restart
 the VPN, or run the on-phone verification. Stop/start the VPN manually to load
 the new extension, then run Verification while keeping the app foregrounded.
 

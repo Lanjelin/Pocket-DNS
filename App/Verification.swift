@@ -4,7 +4,7 @@ import Network
 /// Tests actual TCP sockets to the phone's synthetic tunnel destinations.
 /// Does not enable the VPN, modify the production resolver, or use a forwarder.
 final class TunnelTCPCheck: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "local.pocketresolver.verification.tcp")
+    private let queue = DispatchQueue(label: "local.pocketdns.verification.tcp")
     private var connection: NWConnection?
     private var deadline: DispatchWorkItem?
     private var done: ((String) -> Void)?
