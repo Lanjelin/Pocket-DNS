@@ -241,3 +241,10 @@ resolver lifecycle/live DNSSEC/AAAA, and IPv4/IPv6 TCP wire regressions. Unsigne
 Debug and Release iphoneos builds succeeded. Simulator/CoreDevice framework
 mismatch warnings persist on this Mac; no host repair was attempted. UI and
 on-phone verification results remain untested. No signing or installation done.
+
+At the user's subsequent explicit deployment request, 0.3.1 build 5 was signed
+on the build Mac through remote exec and installed successfully on the paired physical
+iPhone using SSH devicectl (installation receipt confirmed bundle ID
+`local.pocketresolver.app`). The agent did not launch the app, enable or restart
+the VPN, or run the on-phone verification. Stop/start the VPN manually to load
+the new extension, then run Verification while keeping the app foregrounded.
