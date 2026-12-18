@@ -1,6 +1,6 @@
 // swift-tools-version: 5.9
 import PackageDescription
 let package = Package(name: "PocketResolverProtocol", products: [.library(name: "ProtocolCore", targets: ["ProtocolCore"])], targets: [
-    .target(name: "ProtocolCore", path: "Shared", exclude: ["Resolver.swift"], sources: ["DNSMessage.swift", "UDPPacket.swift"]),
+    .target(name: "ProtocolCore", path: "Shared", exclude: ["Resolver.swift"], sources: ["DNSMessage.swift", "UDPPacket.swift", "EgressPolicy.swift"]),
     .testTarget(name: "ProtocolCoreTests", dependencies: ["ProtocolCore"], path: "Tests/ProtocolCoreTests")
 ])
