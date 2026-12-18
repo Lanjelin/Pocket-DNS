@@ -11,6 +11,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var generation: UInt64 = 0
     private var accepted: UInt64 = 0
     private var rejected: UInt64 = 0
+    private var rejectionReasons: [String: UInt64] = [:]
+    private func reject(_ reason: String) {
+        rejected &+= 1; rejectionReasons[reason, default: 0] &+= 1
+    }
     private var failures: UInt64 = 0
 
     override func startTunnel(options: [String : NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -68,8 +72,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         data.withUnsafeBytes { raw in pt_input(raw.bindMemory(to: UInt8.self).baseAddress, data.count) }
                         continue
                     }
-                    guard let packet = UDPPacket(data), let query = DNSQuestion(packet.dns) else {
-                        self.rejected &+= 1; continue
+                    guard let packet = UDPPacket(data) else {
+                        self.reject("unsupportedOrMalformedIPUDP"); continue
+                    }
+                    guard let query = DNSQuestion(packet.dns) else {
+                        self.reject("unsupportedOrMalformedUDPDNS"); continue
                     }
                     self.accepted &+= 1
                     self.resolver?.resolve(query.name, type: query.type) { answer in
@@ -89,7 +96,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func resolveTCP(_ data: Data, token: UInt64, generation: UInt64) {
         guard running, self.generation == generation else { return }
         guard let question = DNSQuestion(data) else {
-            rejected &+= 1
+            reject("unsupportedOrMalformedTCPDNS")
             // Close invalid streams rather than leaving clients waiting indefinitely.
             pt_answer(token, nil, 0)
             return
@@ -116,8 +123,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         state.async {
-            let status: [String: Any] = ["accepted": self.accepted, "rejected": self.rejected, "failures": self.failures,
-                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "prototype": "UDP + TCP; network-aware egress; experimental 0.3"]
+            let status: [String: Any] = ["accepted": self.accepted, "rejected": self.rejected, "rejectionReasons": self.rejectionReasons, "failures": self.failures,
+                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "prototype": "UDP + TCP; network-aware egress; experimental 0.3.1"]
             if let engine = self.resolver {
                 engine.diagnostics { network in
                     let merged = status.merging(network) { _, new in new }
