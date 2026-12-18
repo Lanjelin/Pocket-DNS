@@ -1,8 +1,9 @@
-# iPhone Unbound — design sketch
+# Pocket DNS — design sketch
 
 Written 2026-12-18. Status: experimental app + UDP/TCP tunnel implemented;
 not a verified or production-ready VPN. See BUILDING.md and Reports/2026-12-18.md.
-Working name: Pocket Unbound (public name/trademark availability not checked).
+Pocket DNS is an independent app using the Unbound resolver by NLnet Labs.
+Public name and trademark clearance has not been confirmed.
 
 Version 0.3 adds network-aware recursive egress with IPv6 health gating and
 experimental OS-discovered NAT64 egress; see Reports/IPv6-0.3.md.

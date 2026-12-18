@@ -1,27 +1,53 @@
-// Original geometric Pocket Unbound icon. No third-party artwork.
-import AppKit
-let image = NSImage(size: NSSize(width: 1024, height: 1024))
-image.lockFocus()
-NSColor(srgbRed: 0.035, green: 0.075, blue: 0.14, alpha: 1).setFill()
-NSBezierPath(rect: NSRect(x: 0, y: 0, width: 1024, height: 1024)).fill()
-let pocket = NSBezierPath()
-pocket.move(to: NSPoint(x: 260, y: 740))
-pocket.line(to: NSPoint(x: 260, y: 440))
-pocket.curve(to: NSPoint(x: 512, y: 245), controlPoint1: NSPoint(x: 260, y: 320), controlPoint2: NSPoint(x: 420, y: 265))
-pocket.curve(to: NSPoint(x: 764, y: 440), controlPoint1: NSPoint(x: 604, y: 265), controlPoint2: NSPoint(x: 764, y: 320))
-pocket.line(to: NSPoint(x: 764, y: 740))
-pocket.lineWidth = 86
-pocket.lineCapStyle = .round
-pocket.lineJoinStyle = .round
-NSColor(srgbRed: 0.17, green: 0.84, blue: 0.73, alpha: 1).setStroke()
-pocket.stroke()
-let link = NSBezierPath()
-link.move(to: NSPoint(x: 405, y: 610)); link.line(to: NSPoint(x: 619, y: 610))
-link.lineWidth = 28; link.lineCapStyle = .round
-NSColor.white.setStroke(); NSColor.white.setFill(); link.stroke()
-for x in [405, 619] {
-    NSBezierPath(ovalIn: NSRect(x: x-35, y: 575, width: 70, height: 70)).fill()
+// Original Pocket DNS artwork. Regenerate on macOS: swift Scripts/make-icon.swift OUTPUT.png
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+let space = CGColorSpace(name: CGColorSpace.sRGB)!
+let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8,
+                    bytesPerRow: 0, space: space,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGColor {
+    CGColor(srgbRed: r, green: g, blue: b, alpha: 1)
 }
-image.unlockFocus()
-let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
-try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+let mint = color(0.53, 0.96, 0.79)
+let cream = color(0.95, 0.99, 0.96)
+let backdrop = CGGradient(colorsSpace: space,
+                         colors: [color(0.08, 0.33, 0.30), color(0.04, 0.12, 0.17)] as CFArray,
+                         locations: [0, 1])!
+ctx.drawLinearGradient(backdrop, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0),
+                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+ctx.setLineCap(.round)
+ctx.setLineJoin(.round)
+
+func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+ctx.setStrokeColor(mint)
+ctx.setLineWidth(55)
+ctx.move(to: point(270, 704))
+ctx.addLine(to: point(270, 444))
+ctx.addQuadCurve(to: point(325, 366), control: point(270, 391))
+ctx.addLine(to: point(475, 284))
+ctx.addQuadCurve(to: point(549, 284), control: point(512, 264))
+ctx.addLine(to: point(699, 366))
+ctx.addQuadCurve(to: point(754, 444), control: point(754, 391))
+ctx.addLine(to: point(754, 704))
+ctx.strokePath()
+
+ctx.setStrokeColor(cream)
+ctx.setLineWidth(26)
+ctx.move(to: point(416, 655))
+ctx.addLine(to: point(512, 557))
+ctx.addLine(to: point(608, 655))
+ctx.move(to: point(512, 557))
+ctx.addLine(to: point(512, 443))
+ctx.strokePath()
+for (x, y) in [(416.0, 655.0), (608.0, 655.0), (512.0, 443.0)] {
+    ctx.setFillColor(x == 512 ? mint : cream)
+    ctx.fillEllipse(in: CGRect(x: x - 33, y: y - 33, width: 66, height: 66))
+}
+
+let output = URL(fileURLWithPath: CommandLine.arguments[1])
+let writer = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil)!
+CGImageDestinationAddImage(writer, ctx.makeImage()!, nil)
+precondition(CGImageDestinationFinalize(writer), "Could not write Pocket DNS icon")

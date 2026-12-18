@@ -33,7 +33,7 @@ main=obj('main-group','PBXGroup',children=list(refs.values())+[header,keyref,not
 common={
  'SDKROOT':'iphoneos','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator','IPHONEOS_DEPLOYMENT_TARGET':'17.0',
  'SWIFT_VERSION':'5.0','CLANG_ENABLE_MODULES':'YES','CODE_SIGN_STYLE':'Automatic',
- 'CURRENT_PROJECT_VERSION':'7','MARKETING_VERSION':'0.4.1','TARGETED_DEVICE_FAMILY':'1,2',
+ 'CURRENT_PROJECT_VERSION':'8','MARKETING_VERSION':'0.4.2','TARGETED_DEVICE_FAMILY':'1,2',
  'HEADER_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/ResolverBridge','$(SRCROOT)/TCPBridge','$(SRCROOT)/Vendor/lwip-STABLE-2_2_1_RELEASE/src/include','$(SRCROOT)/Vendor/$(PLATFORM_NAME)/include'],
  'LIBRARY_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/Vendor/$(PLATFORM_NAME)/lib'],
  'OTHER_LDFLAGS':['$(inherited)','-lunbound','-lssl','-lcrypto','-lexpat'],
@@ -73,7 +73,7 @@ for folder in ['App','PacketTunnel']:
     info={'CFBundleIdentifier':'$(PRODUCT_BUNDLE_IDENTIFIER)','CFBundleExecutable':'$(EXECUTABLE_NAME)','CFBundleName':'$(PRODUCT_NAME)',
           'CFBundleShortVersionString':'$(MARKETING_VERSION)','CFBundleVersion':'$(CURRENT_PROJECT_VERSION)',
           'CFBundlePackageType':'APPL' if folder=='App' else 'XPC!'}
-    if folder=='App': info.update(CFBundleDisplayName='Pocket Unbound',UILaunchScreen={},UIRequiresFullScreen=True,UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'])
+    if folder=='App': info.update(CFBundleDisplayName='Pocket DNS',UILaunchScreen={},UIRequiresFullScreen=True,UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'])
     else: info['NSExtension']={'NSExtensionPointIdentifier':'com.apple.networkextension.packet-tunnel','NSExtensionPrincipalClass':'$(PRODUCT_MODULE_NAME).PacketTunnelProvider'}
     (ROOT/folder/'Info.plist').write_bytes(plistlib.dumps(info))
     (ROOT/folder/'Entitlements.plist').write_bytes(plistlib.dumps({'com.apple.developer.networking.networkextension':['packet-tunnel-provider'],'com.apple.security.application-groups':['group.local.pocketresolver']}))

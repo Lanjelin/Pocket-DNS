@@ -67,7 +67,7 @@ final class TunnelModel: ObservableObject {
         proto.providerBundleIdentifier = providerID
         proto.serverAddress = "On-device Unbound (no remote VPN server)"
         m.protocolConfiguration = proto
-        m.localizedDescription = "Pocket Unbound · experimental"
+        m.localizedDescription = "Pocket DNS"
         m.isEnabled = true
         // Deliberately no on-demand/always-on behaviour during the spike.
         m.saveToPreferences { error in
@@ -168,8 +168,8 @@ enum TunnelStatus {
     var subtitle: LocalizedStringKey {
         switch self {
         case .active: "Unbound is resolving DNS on this iPhone."
-        case .off: "Use Unbound for on-device DNS resolution."
-        default: "Pocket Unbound uses a local VPN for DNS only."
+        case .off: "Resolve names directly on this device."
+        default: "The local DNS tunnel is changing state."
         }
     }
 
@@ -189,26 +189,45 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
+            ScrollView {
+                VStack(spacing: 16) {
                     statusCard
-                }
-
-                Section {
                     NavigationLink { FiltersView() } label: {
-                        Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
+                        HStack(spacing: 14) {
+                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(.teal)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Filters").font(.headline).foregroundStyle(.primary)
+                                Text("Blocklists, custom rules & recent queries")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .padding(16)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: 22))
+                        .contentShape(RoundedRectangle(cornerRadius: 22))
                     }
-                } footer: {
-                    Text("Browse blocklists, add custom rules, and see recent queries.")
-                }
-                Section {
-                    Text("The local VPN handles DNS only. It does not encrypt your traffic.")
+                    .buttonStyle(.plain)
+                    Text("DNS only. Does not encrypt your traffic.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
+                        .multilineTextAlignment(.center)
                 }
+                .frame(maxWidth: 500)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
             }
-            .navigationTitle("Pocket Unbound")
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle("Pocket DNS")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
@@ -231,57 +250,73 @@ struct ContentView: View {
     private var statusCard: some View {
         let state = displayedStatus
         let active = state == .active
-        return VStack(spacing: 14) {
+        let mint = Color(red: 0.53, green: 0.96, blue: 0.79)
+        let ink = Color(red: 0.04, green: 0.12, blue: 0.17)
+        let signal = active ? mint : Color.white.opacity(0.72)
+
+        return VStack(spacing: 16) {
             ZStack {
-                Circle()
-                    .fill(active ? Color.green.opacity(0.15) : Color.secondary.opacity(0.12))
-                    .frame(width: 76, height: 76)
+                Circle().strokeBorder(signal.opacity(0.14), lineWidth: 1)
+                    .frame(width: 94, height: 94)
+                Circle().fill(signal.opacity(0.12)).frame(width: 72, height: 72)
                 if state.isChanging {
-                    ProgressView()
+                    ProgressView().tint(signal)
                 } else {
                     Image(systemName: active ? "checkmark.shield.fill" : "power")
-                        .font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(active ? Color.green : Color.secondary)
+                        .font(.system(size: 29, weight: .semibold))
+                        .foregroundStyle(signal)
                 }
             }
             .accessibilityHidden(true)
 
             VStack(spacing: 6) {
                 Text(state.title)
-                    .font(.title2.bold())
+                    .font(.title.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(state.subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.76))
             }
             .multilineTextAlignment(.center)
 
             if state == .off {
                 Button { confirm = true } label: {
-                    Label("Enable DNS", systemImage: "power").frame(maxWidth: .infinity)
+                    Label("Enable DNS", systemImage: "power")
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .buttonBorderShape(.capsule)
+                .tint(mint)
+                .foregroundStyle(ink)
             } else if active || state == .reconnecting || (state == .starting && !model.busy) {
                 Button { model.disable() } label: {
-                    Label("Stop DNS", systemImage: "stop.fill").frame(maxWidth: .infinity)
+                    Label("Stop DNS", systemImage: "stop.fill")
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .tint(.red)
                 .controlSize(.large)
+                .buttonBorderShape(.capsule)
+                .tint(.white)
             }
 
             if !model.detail.isEmpty {
-                Text(model.detail)
+                Label(model.detail, systemImage: "exclamationmark.circle")
                     .font(.footnote)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Color(red: 1, green: 0.79, blue: 0.72))
                     .textSelection(.enabled)
             }
         }
-        .frame(maxWidth: 440)
+        .foregroundStyle(.white)
+        .padding(22)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .background(
+            LinearGradient(colors: [active ? Color(red: 0.06, green: 0.28, blue: 0.25)
+                                            : Color(red: 0.10, green: 0.20, blue: 0.26), ink],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 28)
+        )
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -304,6 +339,10 @@ private struct DebugView: View {
                 Button("Test recursion and DNSSEC") { model.runProbe() }
                     .disabled(model.verificationRunning || model.resolverProbeRunning)
                 output(model.probe)
+            }
+            Section("About") {
+                Link("Uses Unbound by NLnet Labs", destination: URL(string: "https://nlnetlabs.nl/projects/unbound/")!)
+                Text("An independent app, not affiliated with NLnet Labs.")
             }
             Section("Limitations") {
                 Text("IPv6-only NAT64 egress is experimental; DNS64 answer synthesis is not implemented. Long-running reliability is still being tested. Some lookups may fail while enabled.")
