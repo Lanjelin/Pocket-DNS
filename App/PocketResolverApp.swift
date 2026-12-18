@@ -140,7 +140,7 @@ struct ContentView: View {
                     if !model.detail.isEmpty { Text(model.detail).foregroundStyle(.red) }
                 }
                 Section("Prototype limitations") {
-                    Text("UDP and TCP DNS, with IPv4-only recursive egress. IPv6-only networks are not supported yet. TCP packet tests pass; real-device TCP fallback and overnight reliability remain unverified. Some lookups may fail while enabled.")
+                    Text("UDP and TCP DNS with network-aware IPv4/IPv6 recursion. IPv6 is probed before enabling dual-stack egress. IPv6-only NAT64 egress is experimental; DNS64 answer synthesis is not implemented. Real-device IPv6 and overnight reliability remain unverified. Some lookups may fail while enabled.")
                     Text("This is not a traffic-encryption VPN. DNSSEC authenticates answers; recursive DNS traffic is not encrypted. Apps with their own DNS may bypass it.")
                     Text("Saved Wi-Fi/cellular DNS settings are not overwritten. The active VPN temporarily selects its local DNS destination.")
                 }

@@ -1,0 +1,64 @@
+import Foundation
+
+final class Results: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [ResolverAnswer] = []
+    func add(_ answer: ResolverAnswer) { lock.lock(); answers.append(answer); lock.unlock() }
+    func snapshot() -> [ResolverAnswer] { lock.lock(); defer { lock.unlock() }; return answers }
+}
+@main
+struct LifecycleTest {
+    static func wait(_ sem: DispatchSemaphore, _ seconds: Double = 25) {
+        precondition(sem.wait(timeout: .now()+seconds) == .success, "Timed out")
+    }
+    static func status(_ r: Resolver) -> [String:Any] {
+        let sem=DispatchSemaphore(value:0)
+        // Access synchronized by the semaphore.
+        nonisolated(unsafe) var value: [String:Any] = [:]
+        r.diagnostics { value=$0;sem.signal() };wait(sem)
+        return value
+    }
+    static func stop(_ r: Resolver) { let done=DispatchSemaphore(value:0);r.stop {done.signal()};wait(done) }
+    static func main() throws {
+        let anchors=CommandLine.arguments[1], r=Resolver()
+        try r.testStart(anchorsPath:anchors)
+        // Submit then immediately take path offline: cancellation must deliver
+        // one explicit failure, never a stale success or duplicate callback.
+        let cancelled=DispatchSemaphore(value:0), results=Results()
+        r.resolve("example.com.",type:1) { results.add($0);cancelled.signal() }
+        r.testApply(.offline);wait(cancelled)
+        precondition(results.snapshot().count==1 && results.snapshot()[0].error == -104)
+        let offline=DispatchSemaphore(value:0)
+        r.resolve("example.com.",type:1) { precondition($0.error == -104);offline.signal() };wait(offline)
+        precondition(status(r)["egress"] as? String == "offline")
+        // Switch contexts with a request pending; original completion survives.
+        r.testApply(.ipv6(nat64Prefix:nil))
+        let moved=DispatchSemaphore(value:0), migrated=Results()
+        r.resolve("example.com.",type:28) { migrated.add($0);moved.signal() }
+        r.testApply(.ipv4);wait(moved)
+        precondition(migrated.snapshot().count==1 && migrated.snapshot()[0].error==0 && !migrated.snapshot()[0].wire.isEmpty)
+        // Simulate a later dual-stack stall after the initial root probe passed.
+        // The same pending query must be retried, with no duplicate callback.
+        r.testApply(.dualStack)
+        let retried=DispatchSemaphore(value:0), fallback=Results()
+        r.resolve("example.com.",type:1) { fallback.add($0);retried.signal() }
+        r.testTimeoutFirstPending();wait(retried)
+        precondition(fallback.snapshot().count==1 && fallback.snapshot()[0].error==0)
+        precondition(status(r)["egress"] as? String == "IPv4")
+        stop(r)
+        precondition(results.snapshot().count==1 && migrated.snapshot().count==1)
+        print("Resolver lifecycle: offline, recovery, in-flight AAAA migration, deferred dual-stack fallback, exactly-once callbacks PASS")
+        // Real NWPathMonitor + direct IPv6 probe: no signing or VPN activation.
+        let live=Resolver();try live.testStart(anchorsPath:anchors,monitorNetwork:true)
+        Thread.sleep(forTimeInterval:4)
+        print("Live path diagnostics: \(status(live))")
+        for (name,type,bogus) in [("example.com.",UInt16(28),false),("dnssec.works.",UInt16(1),false),("dnssec-failed.org.",UInt16(1),true)] {
+            let done=DispatchSemaphore(value:0), result=Results()
+            live.resolve(name,type:type) { result.add($0);done.signal() };wait(done)
+            let a=result.snapshot()[0]
+            precondition(a.error==0 && a.bogus==bogus && (bogus || a.secure), "Live query failed: \(name) error=\(a.error)")
+            print("Live monitored resolver: \(name) type=\(type) secure=\(a.secure) bogus=\(a.bogus) PASS")
+        }
+        stop(live)
+    }
+}

@@ -117,8 +117,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         state.async {
             let status: [String: Any] = ["accepted": self.accepted, "rejected": self.rejected, "failures": self.failures,
-                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "prototype": "UDP + TCP; experimental 0.2"]
-            completionHandler?(try? JSONSerialization.data(withJSONObject: status, options: [.sortedKeys]))
+                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "prototype": "UDP + TCP; network-aware egress; experimental 0.3"]
+            if let engine = self.resolver {
+                engine.diagnostics { network in
+                    let merged = status.merging(network) { _, new in new }
+                    completionHandler?(try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys]))
+                }
+            } else {
+                completionHandler?(try? JSONSerialization.data(withJSONObject: status, options: [.sortedKeys]))
+            }
         }
     }
 }
