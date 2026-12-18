@@ -135,7 +135,7 @@ reported CoreSimulator 1174.9.2 older than required 1174.21.0. No service was
 killed or system installation changed to work around that.
 
 ## Release gates still open
-- Physical-device TCP/fallback validation (UDP smoke-tested by user), full EDNS
+- Physical-device UDP->TCP fallback validation (tunnel TCP verified 0.3.1), full EDNS
   semantics and correct filtering of DNSSEC records for non-DO clients.
 - Real-device native IPv6/NAT64 egress, DNS64 client compatibility, path changes,
   captive portals, sleep/wake,
@@ -248,3 +248,10 @@ iPhone using SSH devicectl (installation receipt confirmed bundle ID
 `local.pocketresolver.app`). The agent did not launch the app, enable or restart
 the VPN, or run the on-phone verification. Stop/start the VPN manually to load
 the new extension, then run Verification while keeping the app foregrounded.
+
+0.3.1 on-phone verification (user-run, 2026-12-18): tunnel TCP passed on both
+198.18.0.1 and fd71:706f:636b::1. On cellular, isolated IPv4-only and IPv6-only
+recursion passed, including valid DNSSEC and rejection of dnssec-failed.org. On
+home Wi-Fi, IPv4-only passed but IPv6-only failed all three queries (rcode not
+yet surfaced); cause undiagnosed, treated as network-dependent. NAT64 untested:
+cellular is dual-stack, and no NAT64 lab network is available yet (deferred).
