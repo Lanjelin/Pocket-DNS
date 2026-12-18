@@ -206,3 +206,38 @@ Deep Dig is not a full dig shell. Its documented query is
 `example.com A @198.18.0.1`; `dig +tcp ...` was parsed as a hostname. Do not
 repeat that as a Deep Dig TCP test. A terminal dig invocation remains valid,
 or add an explicit in-app TCP probe in a future milestone.
+
+## Verification screen — 0.3.1 (build 5)
+
+Tap **Run verification** with the app in the foreground and a stable network.
+It does not enable/restart the VPN. With an already connected tunnel, it sends
+DNS-over-TCP to both synthetic IPv4/IPv6 destinations, handles split length
+prefixes/payloads, and checks the transaction, question, NOERROR, no truncation,
+and a complete A answer. Each connection has a 20-second deadline. These are
+client-to-tunnel transport tests, not proof of recursive TCP upstream or automatic
+UDP-to-TCP retry. On-phone execution remains unverified until installed and run.
+
+Next, fresh isolated Unbound contexts test IPv4-only and native IPv6-only
+recursion, valid DNSSEC and deliberately broken DNSSEC. No path monitoring,
+family fallback, NAT64 synthesis or forwarder is used in those test contexts;
+production tunnel resolver policy is untouched. A failed IPv6-only test is
+reported as failure, not a successful fallback. Allow about three minutes on an
+unreachable network; keep the app open and do not switch networks during a run.
+Public test domains only; results are displayed locally and can be copied.
+
+Diagnostics now split rejected traffic into unsupported/malformed IP/UDP,
+UDP DNS, and TCP DNS. These broad parser categories do not identify a specific
+unsupported DNS feature. lwIP-internal packet drops are not included in these
+Swift rejection counters. Expected DNSSEC rejection still contributes to the
+existing resolver `failures` counter; that counter is not purely outages.
+
+User-reported 0.3 manual smoke tests passed for AAAA, expected bogus-DNSSEC
+SERVFAIL followed by normal resolution, Wi-Fi/cellular, sleep/wake and airplane
+mode recovery. These are not overnight, NAT64 or TCP verification.
+
+0.3.1 implementation validation on the build Mac: 21 Swift tests passed (including
+four verification-response tests); `Scripts/test-network.sh` passed NAT64/config,
+resolver lifecycle/live DNSSEC/AAAA, and IPv4/IPv6 TCP wire regressions. Unsigned
+Debug and Release iphoneos builds succeeded. Simulator/CoreDevice framework
+mismatch warnings persist on this Mac; no host repair was attempted. UI and
+on-phone verification results remain untested. No signing or installation done.

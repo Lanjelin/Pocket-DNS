@@ -14,6 +14,10 @@ final class TunnelModel: ObservableObject {
     @Published var probe = "Not run"
     @Published var diagnostics = ""
     @Published var busy = false
+    @Published var verificationRunning = false
+    @Published var verification = "Not run"
+    var resolverProbeRunning: Bool { probeEngine != nil }
+    var tunnelConnected: Bool { manager?.connection.status == .connected }
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
     private var probeEngine: Resolver?
@@ -84,7 +88,7 @@ final class TunnelModel: ObservableObject {
         } catch { diagnostics = error.localizedDescription }
     }
     func runProbe() {
-        guard probeEngine == nil else { return }
+        guard probeEngine == nil, !verificationRunning else { return }
         let engine = Resolver()
         do { try engine.start() } catch { probe = error.localizedDescription; return }
         probeEngine = engine; probe = "Resolving locally with Unbound \(engine.version)…"
@@ -145,8 +149,13 @@ struct ContentView: View {
                     Text("Saved Wi-Fi/cellular DNS settings are not overwritten. The active VPN temporarily selects its local DNS destination.")
                 }
                 Section("Resolver spike — no VPN needed") {
-                    Button("Test recursion and DNSSEC") { model.runProbe() }
+                    Button("Test recursion and DNSSEC") { model.runProbe() }.disabled(model.verificationRunning)
                     Text(model.probe).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                }
+                Section("Verification") {
+                    Text("Tests TCP through the active tunnel, then fresh IPv4-only and IPv6-only recursion plus DNSSEC. No VPN is started automatically. May take three minutes; keep the app open and avoid switching networks.")
+                    Button("Run verification") { model.runVerification() }.disabled(model.verificationRunning)
+                    Text(model.verification).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                 }
                 Section("Tunnel diagnostics — counters only") {
                     Button("Refresh counters") { model.refreshDiagnostics() }

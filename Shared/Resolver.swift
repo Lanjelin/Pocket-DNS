@@ -38,15 +38,21 @@ final class Resolver: @unchecked Sendable {
         try startEngine(anchorsPath: nil, monitorNetwork: true)
     }
 
-    private func startEngine(anchorsPath: String?, monitorNetwork: Bool) throws {
+    /// Isolated diagnostic context: no path monitoring, NAT64 or family fallback.
+    func startVerification(policy: EgressPolicy) throws {
+        precondition(policy == .ipv4 || policy == .ipv6(nat64Prefix: nil))
+        try startEngine(anchorsPath: nil, monitorNetwork: false, initialPolicy: policy)
+    }
+
+    private func startEngine(anchorsPath: String?, monitorNetwork: Bool, initialPolicy: EgressPolicy = .ipv4) throws {
         try queue.sync {
             guard !started else { return }
             guard let file = anchorsPath ?? Bundle.main.path(forResource: "root", ofType: "key") else {
                 throw NSError(domain: "Resolver", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing root trust anchors"])
             }
             anchors = file
-            context = try makeContext(.ipv4)
-            started = true; usable = true; policy = .ipv4
+            context = try makeContext(initialPolicy)
+            started = true; usable = true; policy = initialPolicy
             networkDetail = "Awaiting network path; IPv4 bootstrap"
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now(), repeating: .milliseconds(50))
