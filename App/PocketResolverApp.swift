@@ -4,7 +4,13 @@ import SwiftUI
 @main
 struct PocketResolverApp: App {
     @StateObject private var model = TunnelModel()
-    var body: some Scene { WindowGroup { ContentView().environmentObject(model) } }
+    @StateObject private var filters = FilterModel()
+    var body: some Scene {
+        WindowGroup {
+            ContentView().environmentObject(model).environmentObject(filters)
+                .onAppear { filters.tunnel = model }
+        }
+    }
 }
 
 @MainActor
@@ -77,6 +83,14 @@ final class TunnelModel: ObservableObject {
         }
     }
     func disable() { manager?.connection.stopVPNTunnel() }
+    /// Sends a command to the running extension; nil when the VPN is not connected.
+    func message(_ text: String) async -> Data? {
+        guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else { return nil }
+        return await withCheckedContinuation { (c: CheckedContinuation<Data?, Never>) in
+            do { try session.sendProviderMessage(Data(text.utf8)) { data in c.resume(returning: data) } }
+            catch { c.resume(returning: nil) }
+        }
+    }
     func refreshDiagnostics() {
         guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else {
             diagnostics = "Tunnel is not active"; return
@@ -162,10 +176,8 @@ struct ContentView: View {
                     Text(model.diagnostics.isEmpty ? "No query history is recorded." : model.diagnostics)
                         .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                 }
-                Section("Next: filtering") {
-                    Label("Public blocklist catalogue", systemImage: "list.bullet.rectangle")
-                    Label("Personal allow/block rules", systemImage: "line.3.horizontal.decrease.circle")
-                    Text("Not implemented yet. Resolver reliability comes first.").foregroundStyle(.secondary)
+                Section("Filtering") {
+                    NavigationLink { FiltersView() } label: { Label("Blocklists and custom rules", systemImage: "line.3.horizontal.decrease.circle") }
                 }
             }
             .navigationTitle("Pocket Unbound")

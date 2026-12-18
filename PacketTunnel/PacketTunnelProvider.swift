@@ -16,9 +16,36 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         rejected &+= 1; rejectionReasons[reason, default: 0] &+= 1
     }
     private var failures: UInt64 = 0
+    private var filter: FilterSet?
+    private var filterError = ""
+    private var blocked: UInt64 = 0
+    /// Last queries, memory only; never written to disk. Shown when the app asks.
+    private var recent: [[String: String]] = []
+
+    private func loadFilter() {
+        guard let url = FilterStore.compiled else { filter = nil; filterError = "App Group unavailable"; return }
+        if !FileManager.default.fileExists(atPath: url.path) { filter = nil; filterError = "No filter compiled"; return }
+        if let set = FilterSet(contentsOf: url) { filter = set; filterError = "" }
+        else { filter = nil; filterError = "Compiled filter rejected; filtering off" }
+    }
+
+    /// Returns a synthesized blocked answer, or nil to resolve normally.
+    private func filtered(_ q: DNSQuestion) -> Data? {
+        let decision = filter?.decide(q.name) ?? .pass
+        var entry = ["name": q.name, "type": String(q.type), "decision": "pass"]
+        switch decision {
+        case .block(let list): entry["decision"] = "block"; entry["list"] = list
+        case .allow(let list): entry["decision"] = "allow"; entry["list"] = list
+        case .pass: break
+        }
+        recent.append(entry); if recent.count > 200 { recent.removeFirst(recent.count - 200) }
+        if case .block = decision { blocked &+= 1; return q.blocked() }
+        return nil
+    }
 
     override func startTunnel(options: [String : NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         let engine = Resolver()
+        state.sync { loadFilter() }
         do { try engine.start() } catch { completionHandler(error); return }
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "198.18.0.1")
         let v4 = NEIPv4Settings(addresses: ["198.18.0.2"], subnetMasks: ["255.255.255.252"])
@@ -79,6 +106,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         self.reject("unsupportedOrMalformedUDPDNS"); continue
                     }
                     self.accepted &+= 1
+                    if let answer = self.filtered(query) {
+                        self.packetFlow.writePackets([packet.reply(answer)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
+                        continue
+                    }
                     self.resolver?.resolve(query.name, type: query.type) { answer in
                         self.state.async {
                             guard self.running, self.generation == generation else { return }
@@ -102,6 +133,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         accepted &+= 1; tcpAccepted &+= 1
+        if let answer = filtered(question) {
+            answer.withUnsafeBytes { pt_answer(token, $0.bindMemory(to: UInt8.self).baseAddress, answer.count) }
+            return
+        }
         resolver?.resolve(question.name, type: question.type) { answer in
             self.state.async {
                 guard self.running, self.generation == generation else { return }
@@ -123,8 +158,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         state.async {
-            let status: [String: Any] = ["accepted": self.accepted, "rejected": self.rejected, "rejectionReasons": self.rejectionReasons, "failures": self.failures,
-                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "prototype": "UDP + TCP; network-aware egress; experimental 0.3.1"]
+            let command = String(decoding: messageData, as: UTF8.self)
+            if command == FilterStore.recentMessage {
+                completionHandler?(try? JSONSerialization.data(withJSONObject: Array(self.recent.reversed()), options: []))
+                return
+            }
+            if command == FilterStore.reloadMessage { self.loadFilter() }
+            let status: [String: Any] = ["blocked": self.blocked, "filterEntries": self.filter?.entryCount ?? 0,
+                                       "filterLists": self.filter?.lists ?? [], "filterError": self.filterError,
+                                       "accepted": self.accepted, "rejected": self.rejected, "rejectionReasons": self.rejectionReasons, "failures": self.failures,
+                                       "unbound": self.resolver?.version ?? "stopped", "tcpAccepted": self.tcpAccepted, "prototype": "UDP + TCP; network-aware egress; experimental 0.4.0"]
             if let engine = self.resolver {
                 engine.diagnostics { network in
                     let merged = status.merging(network) { _, new in new }

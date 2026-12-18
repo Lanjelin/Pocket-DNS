@@ -15,10 +15,10 @@ def configs(key, settings):
         cs.append(obj(key+name,'XCBuildConfiguration',name=name,buildSettings=common))
     return obj(key+'configs','XCConfigurationList',buildConfigurations=cs,defaultConfigurationIsVisible=0,defaultConfigurationName='Debug')
 def phase(key, kind, files, **kwargs): return obj(key,kind,buildActionMask=2147483647,files=files,runOnlyForDeploymentPostprocessing=0,**kwargs)
-shared=['Shared/Resolver.swift','Shared/DNSMessage.swift','Shared/UDPPacket.swift','Shared/EgressPolicy.swift','Shared/IPv6Probe.swift','Shared/VerificationDNS.swift','Shared/FilterEngine.swift','ResolverBridge/ResolverBridge.c','ResolverBridge/NAT64.c']
+shared=['Shared/Resolver.swift','Shared/DNSMessage.swift','Shared/UDPPacket.swift','Shared/EgressPolicy.swift','Shared/IPv6Probe.swift','Shared/VerificationDNS.swift','Shared/FilterEngine.swift','Shared/FilterStore.swift','ResolverBridge/ResolverBridge.c','ResolverBridge/NAT64.c']
 lwipRoot='Vendor/lwip-STABLE-2_2_1_RELEASE/src/'
 tcp=['TCPBridge/TCPBridge.c']+[str(x.relative_to(ROOT)) for folder in ['core','core/ipv4','core/ipv6'] for x in sorted((ROOT/lwipRoot/folder).glob('*.c'))]
-paths=shared+tcp+['App/Verification.swift','App/PocketResolverApp.swift','PacketTunnel/PacketTunnelProvider.swift']
+paths=shared+tcp+['App/Filters.swift','App/Verification.swift','App/PocketResolverApp.swift','PacketTunnel/PacketTunnelProvider.swift']
 refs={p:ref(p,'sourcecode.c.c' if p.endswith('.c') else 'sourcecode.swift') for p in paths}
 keyref=ref('Vendor/root.key','text')
 notices=ref('Vendor/Notices','folder')
@@ -33,7 +33,7 @@ main=obj('main-group','PBXGroup',children=list(refs.values())+[header,keyref,not
 common={
  'SDKROOT':'iphoneos','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator','IPHONEOS_DEPLOYMENT_TARGET':'17.0',
  'SWIFT_VERSION':'5.0','CLANG_ENABLE_MODULES':'YES','CODE_SIGN_STYLE':'Automatic',
- 'CURRENT_PROJECT_VERSION':'5','MARKETING_VERSION':'0.3.1','TARGETED_DEVICE_FAMILY':'1,2',
+ 'CURRENT_PROJECT_VERSION':'6','MARKETING_VERSION':'0.4.0','TARGETED_DEVICE_FAMILY':'1,2',
  'HEADER_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/ResolverBridge','$(SRCROOT)/TCPBridge','$(SRCROOT)/Vendor/lwip-STABLE-2_2_1_RELEASE/src/include','$(SRCROOT)/Vendor/$(PLATFORM_NAME)/include'],
  'LIBRARY_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/Vendor/$(PLATFORM_NAME)/lib'],
  'OTHER_LDFLAGS':['$(inherited)','-lunbound','-lssl','-lcrypto','-lexpat'],
@@ -44,7 +44,7 @@ extID=ident('target-ext'); appID=ident('target-app'); projectID=ident('project')
 proxy=obj('ext-proxy','PBXContainerItemProxy',containerPortal=projectID,proxyType=1,remoteGlobalIDString=extID,remoteInfo='PacketTunnel')
 dep=obj('ext-dependency','PBXTargetDependency',target=extID,targetProxy=proxy)
 for name, tid, product, specific, bundle, info in [
- ('PocketResolver',appID,appProduct,['App/PocketResolverApp.swift','App/Verification.swift'],'local.pocketresolver.app','App/Info.plist'),
+ ('PocketResolver',appID,appProduct,['App/PocketResolverApp.swift','App/Verification.swift','App/Filters.swift'],'local.pocketresolver.app','App/Info.plist'),
  ('PacketTunnel',extID,extProduct,['PacketTunnel/PacketTunnelProvider.swift'],'local.pocketresolver.app.tunnel','PacketTunnel/Info.plist')]:
     settings={**common,'PRODUCT_BUNDLE_IDENTIFIER':bundle,'PRODUCT_NAME':'$(TARGET_NAME)','INFOPLIST_FILE':info,
               'CODE_SIGN_ENTITLEMENTS':('App' if name=='PocketResolver' else 'PacketTunnel')+'/Entitlements.plist'}
@@ -76,5 +76,5 @@ for folder in ['App','PacketTunnel']:
     if folder=='App': info.update(CFBundleDisplayName='Pocket Unbound',UILaunchScreen={},UIRequiresFullScreen=True,UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'])
     else: info['NSExtension']={'NSExtensionPointIdentifier':'com.apple.networkextension.packet-tunnel','NSExtensionPrincipalClass':'$(PRODUCT_MODULE_NAME).PacketTunnelProvider'}
     (ROOT/folder/'Info.plist').write_bytes(plistlib.dumps(info))
-    (ROOT/folder/'Entitlements.plist').write_bytes(plistlib.dumps({'com.apple.developer.networking.networkextension':['packet-tunnel-provider']}))
+    (ROOT/folder/'Entitlements.plist').write_bytes(plistlib.dumps({'com.apple.developer.networking.networkextension':['packet-tunnel-provider'],'com.apple.security.application-groups':['group.local.pocketresolver']}))
 print(project)
