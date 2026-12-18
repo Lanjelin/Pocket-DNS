@@ -1,0 +1,156 @@
+# Build and test the prototype
+
+## Scope
+This is an experimental resolver/tunnel spike, not a shipping DNS app.
+The app and extension both embed Unbound 1.26.3 + OpenSSL 3.5.10 as static
+libraries. The library uses pthread async mode, never fork mode. There is no
+upstream forwarder, resolv.conf import, telemetry or public blocklist download.
+
+The tunnel routes only two synthetic DNS destinations. Ordinary IP traffic
+is not forwarded. Its UDP adapter accepts IPv4 and IPv6 client packets, but
+**recursive egress is IPv4-only in this spike**. IPv6-only/NAT64 networks are
+not supported/tested. This choice follows an observed validation timeout when
+IPv6 recursive egress was enabled on the Mac test network; it is not a claim
+that Unbound cannot support IPv6. Proper path-aware address-family support is
+required before release.
+
+TCP client DNS is implemented in version 0.2 using lwIP 2.2.1's raw API,
+serialized on the tunnel state queue. UDP answers still respect their advertised
+size and set TC; TCP retries can retrieve up to 65535 bytes. The adapter caps
+client queries at 4096 bytes, accepted connections at 16, and idle connections
+at about 30 seconds. It supports split length prefixes, segmentation, ordered
+pipelining, retransmission and half-close. Extreme pipelining exceeding the
+bounded input buffer is rejected; it is not unlimited buffering.
+
+IP fragments/IPv6 extension headers, most EDNS options, Checking Disabled and
+non-IN questions remain unsupported. Recursive egress remains IPv4-only.
+These limitations can still cause failures; this is an opt-in extended-test
+build, not production-ready DNS. Trust-anchor rotation, energy measurements,
+real-device TCP and overnight testing remain open.
+
+## Dependencies
+On the Mac: Xcode command-line tools, Apple SDKs, shell, make, Perl, curl.
+The source project generator is dependency-free Python 3 and can run on Linux.
+No Homebrew packages or Ruby gems need to be installed.
+
+```sh
+python3 Scripts/generate-project.py
+./Scripts/build-deps.sh iphoneos
+swift test
+xcodebuild -project PocketResolver.xcodeproj -scheme PocketResolver \
+  -sdk iphoneos -configuration Debug -derivedDataPath DerivedData \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+The script verifies pinned SHA-256 checksums before extracting vendor source.
+It builds only inside `.build/` and `Vendor/<sdk>/`, and installs nothing globally.
+Notices are copied to `Vendor/Notices/`. Review/hash/version updates deliberately;
+do not substitute a moving `latest` archive.
+Optional SDKs: `macosx` for the native resolver smoke test and
+`iphonesimulator` for arm64 Simulator (not yet verified here). This is not
+an XCFramework/universal distribution build.
+
+## Signing and installation
+Use your Apple development team with Network Extensions enabled. The prototype
+has app and packet-tunnel entitlements but no App Group yet (no shared filter
+configuration exists). Team selection is intentionally not hard-coded.
+
+```sh
+xcodebuild -project PocketResolver.xcodeproj -scheme PocketResolver \
+  -sdk iphoneos -configuration Debug -derivedDataPath DerivedDataSigned \
+  -destination 'generic/platform=iOS' DEVELOPMENT_TEAM="$TEAM_ID" \
+  -allowProvisioningUpdates build
+xcrun devicectl --timeout 45 device install app --device "$DEVICE_ID" \
+  DerivedDataSigned/Build/Products/Debug-iphoneos/PocketResolver.app
+```
+
+On the build Mac, SSH signing failed with `errSecInternalComponent`; the same build
+through the macOS agent node succeeded. Use the GUI/session toolchain or
+Xcode, rather than changing keychain ACLs or exposing an unlock password.
+Xcode provisioned explicit app/extension profiles during this work.
+
+An unrelated device-support auto-installer repeatedly printed
+`Authorisation is required to install the packages`. Despite that warning,
+SSH devicectl subsequently installed the app successfully. Judge each operation
+by its actual install/launch receipt, not the warning alone. Node-based
+devicectl timed out; SSH worked. After a timeout query installed apps before
+retrying. No system support packages were manually installed.
+
+## Native resolver smoke test
+```sh
+./Scripts/build-deps.sh macosx
+xcrun clang -IResolverBridge -IVendor/macosx/include \
+  ResolverBridge/ResolverBridge.c Tests/resolver-smoke.c \
+  -LVendor/macosx/lib -lunbound -lssl -lcrypto -lexpat \
+  -o .build/resolver-smoke
+.build/resolver-smoke Vendor/root.key
+```
+
+Tests: example.com A, a DNSSEC-valid answer at dnssec.works, and deliberately
+bogus dnssec-failed.org. The last must be marked bogus, not merely time out.
+The bridge cancels requests after 15 seconds and caps in-flight queries at 32.
+
+## Physical-device resolver test (no VPN)
+Tap **Test recursion and DNSSEC**, keeping the app open. A Debug build also
+supports `--resolver-smoke`, which runs these three fixed test names on launch
+and writes `Documents/resolver-smoke.json`. This hook is compiled out of Release.
+It never enables the VPN or exports real query history.
+
+```sh
+xcrun devicectl --timeout 25 device process launch --device "$DEVICE_ID" \
+  local.pocketresolver.app -- --resolver-smoke
+# Once the on-screen test finishes:
+xcrun devicectl --timeout 25 device copy from --device "$DEVICE_ID" \
+  --domain-type appDataContainer --domain-identifier local.pocketresolver.app \
+  --source Documents/resolver-smoke.json --destination .build/iphone-smoke.json
+```
+
+## Manual tunnel test — opt in on the phone
+1. First verify the no-VPN resolver test. Avoid a network needed for urgent work.
+2. Tap **Enable experimental local VPN**, read the warning, and approve iOS's
+   VPN configuration prompt yourself. Another active VPN may be displaced.
+3. Open an uncached domain in Safari. Return and refresh tunnel counters.
+   Saved enable state or a VPN icon alone does not prove DNS reached Unbound.
+4. Confirm ordinary traffic remains direct and capture/test UDP/TCP/IPv6
+   behaviour before claiming system-wide coverage. Apps using independent
+   encrypted DNS remain outside the guarantee.
+5. Tap **Stop local VPN**, or turn it off in iOS Settings → VPN.
+
+The agent did not enable the VPN. A signed build or resolver test is not a
+successful packet-tunnel test. Simulator testing is also unverified: the Mac
+reported CoreSimulator 1174.9.2 older than required 1174.21.0. No service was
+killed or system installation changed to work around that.
+
+## Release gates still open
+- Physical-device TCP/fallback validation (UDP smoke-tested by user), full EDNS
+  semantics and correct filtering of DNSSEC records for non-DO clients.
+- IPv6-only/NAT64 support, path changes, captive portals, sleep/wake,
+  cancellation/start-stop races, memory/energy measurements and overnight tests.
+- Persistent RFC5011 trust-anchor maintenance; the bundled IANA DS records are
+  bootstrap material, not a permanent unattended trust-anchor update solution.
+- App Group configuration, rule compiler/catalogue, safe list updates and optional
+  query history, after resolver reliability.
+- Dependency/licensing audit, app icons/accessibility/UI verification, distribution
+  review and Apple's DNS-only packet-tunnel policy risk.
+
+## TCP wire tests (no phone/VPN required)
+
+lwIP source: `lwip-tcpip/lwip`, tag `STABLE-2_2_1_RELEASE`, vendored unchanged.
+Source archive SHA-256: `ce0b7461c0ad9602c376f0bf07c5eb7253b48c7bf66f011c6bf3e2a96731c539`.
+Licence: BSD-3-Clause; notice bundled in both targets under `Notices/`.
+
+```sh
+mkdir -p .build/tcp
+xcrun clang -dynamiclib -ITCPBridge -IVendor/lwip-STABLE-2_2_1_RELEASE/src/include \
+  TCPBridge/TCPBridge.c Vendor/lwip-STABLE-2_2_1_RELEASE/src/core/*.c \
+  Vendor/lwip-STABLE-2_2_1_RELEASE/src/core/ipv4/*.c \
+  Vendor/lwip-STABLE-2_2_1_RELEASE/src/core/ipv6/*.c \
+  -o .build/tcp/libpockettcp.dylib
+python3 Tests/tcp-wire.py .build/tcp/libpockettcp.dylib
+```
+
+Linux: replace `xcrun clang -dynamiclib` with `cc -shared -fPIC`, use `.so`.
+After installation, stop/start the VPN manually so the new extension loads.
+On the phone, test `dig +tcp @198.18.0.1 example.com` and a large DNSSEC
+answer using TCP. Verify `tcpAccepted` increments in tunnel diagnostics.
+A Mac querying 198.18.0.1 does not test the phone's tunnel.

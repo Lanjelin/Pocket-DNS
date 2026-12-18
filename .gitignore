@@ -1,0 +1,12 @@
+.build/
+Vendor/iphoneos/
+Vendor/iphonesimulator/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+Vendor/macosx/
+DerivedDataSigned/
+.swiftpm/
+
+DerivedData*/
+.DS_Store
