@@ -15,7 +15,7 @@ def configs(key, settings):
         cs.append(obj(key+name,'XCBuildConfiguration',name=name,buildSettings=common))
     return obj(key+'configs','XCConfigurationList',buildConfigurations=cs,defaultConfigurationIsVisible=0,defaultConfigurationName='Debug')
 def phase(key, kind, files, **kwargs): return obj(key,kind,buildActionMask=2147483647,files=files,runOnlyForDeploymentPostprocessing=0,**kwargs)
-shared=['Shared/Resolver.swift','Shared/DNSMessage.swift','Shared/UDPPacket.swift','Shared/EgressPolicy.swift','Shared/IPv6Probe.swift','Shared/VerificationDNS.swift','ResolverBridge/ResolverBridge.c','ResolverBridge/NAT64.c']
+shared=['Shared/Resolver.swift','Shared/DNSMessage.swift','Shared/UDPPacket.swift','Shared/EgressPolicy.swift','Shared/IPv6Probe.swift','Shared/VerificationDNS.swift','Shared/FilterEngine.swift','ResolverBridge/ResolverBridge.c','ResolverBridge/NAT64.c']
 lwipRoot='Vendor/lwip-STABLE-2_2_1_RELEASE/src/'
 tcp=['TCPBridge/TCPBridge.c']+[str(x.relative_to(ROOT)) for folder in ['core','core/ipv4','core/ipv6'] for x in sorted((ROOT/lwipRoot/folder).glob('*.c'))]
 paths=shared+tcp+['App/Verification.swift','App/PocketResolverApp.swift','PacketTunnel/PacketTunnelProvider.swift']
