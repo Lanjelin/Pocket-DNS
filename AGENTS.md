@@ -119,5 +119,5 @@ _Last updated 2026-12-20._
 - Upstream: Unbound 1.26.3 and OpenSSL 3.5.10 were the latest on
   2026-12-20. Root anchors include KSK-2017 and KSK-2024.
 - All commits are signed (re-signed during the repository split).
-- Open:  The Mac copy of `Tests/` and `Package.swift` lags the repo (Linux runs the
+- Open: the Mac copy of `Tests/` and `Package.swift` lags the repo (Linux runs the
   full portable suite).
