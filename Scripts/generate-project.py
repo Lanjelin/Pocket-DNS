@@ -18,7 +18,7 @@ def phase(key, kind, files, **kwargs): return obj(key,kind,buildActionMask=21474
 shared=['Shared/Resolver.swift','Shared/DNSMessage.swift','Shared/UDPPacket.swift','Shared/EgressPolicy.swift','Shared/IPv6Probe.swift','Shared/VerificationDNS.swift','Shared/FilterEngine.swift','Shared/FilterStore.swift','Shared/QueryStats.swift','ResolverBridge/ResolverBridge.c','ResolverBridge/NAT64.c']
 lwipRoot='Vendor/lwip-STABLE-2_2_1_RELEASE/src/'
 tcp=['TCPBridge/TCPBridge.c']+[str(x.relative_to(ROOT)) for folder in ['core','core/ipv4','core/ipv6'] for x in sorted((ROOT/lwipRoot/folder).glob('*.c'))]
-paths=shared+tcp+['App/Filters.swift','App/Verification.swift','App/PocketDNSApp.swift','PacketTunnel/PacketTunnelProvider.swift']
+paths=shared+tcp+['App/Filters.swift','App/Settings.swift','App/Verification.swift','App/PocketDNSApp.swift','PacketTunnel/PacketTunnelProvider.swift']
 refs={p:ref(p,'sourcecode.c.c' if p.endswith('.c') else 'sourcecode.swift') for p in paths}
 keyref=ref('Vendor/root.key','text')
 notices=ref('Vendor/Notices','folder')
@@ -46,7 +46,7 @@ extID=ident('target-ext'); appID=ident('target-app'); projectID=ident('project')
 proxy=obj('ext-proxy','PBXContainerItemProxy',containerPortal=projectID,proxyType=1,remoteGlobalIDString=extID,remoteInfo='PacketTunnel')
 dep=obj('ext-dependency','PBXTargetDependency',target=extID,targetProxy=proxy)
 for name, tid, product, specific, bundle, info in [
- ('PocketDNS',appID,appProduct,['App/PocketDNSApp.swift','App/Verification.swift','App/Filters.swift'],'local.pocketdns.app','App/Info.plist'),
+ ('PocketDNS',appID,appProduct,['App/PocketDNSApp.swift','App/Verification.swift','App/Filters.swift','App/Settings.swift'],'local.pocketdns.app','App/Info.plist'),
  ('PacketTunnel',extID,extProduct,['PacketTunnel/PacketTunnelProvider.swift'],'local.pocketdns.app.tunnel','PacketTunnel/Info.plist')]:
     settings={**common,'PRODUCT_BUNDLE_IDENTIFIER':bundle,'PRODUCT_NAME':'$(TARGET_NAME)','INFOPLIST_FILE':info,
               'CODE_SIGN_ENTITLEMENTS':('App' if name=='PocketDNS' else 'PacketTunnel')+'/Entitlements.plist'}

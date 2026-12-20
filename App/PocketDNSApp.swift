@@ -26,6 +26,7 @@ final class TunnelModel: ObservableObject {
     @Published var busy = false
     @Published var verificationRunning = false
     @Published var verification = "Not run"
+    @Published private(set) var stats = QueryStats()
     var resolverProbeRunning: Bool { probeEngine != nil }
     var tunnelConnected: Bool { manager?.connection.status == .connected }
     private var manager: NETunnelProviderManager?
@@ -101,6 +102,20 @@ final class TunnelModel: ObservableObject {
             do { try session.sendProviderMessage(Data(text.utf8)) { data in c.resume(returning: data) } }
             catch { c.resume(returning: nil) }
         }
+    }
+    /// Live counters from the tunnel when it runs, otherwise the last saved copy.
+    func refreshStats() async {
+        if let data = await message(FilterStore.statsMessage),
+           let live = try? JSONDecoder().decode(QueryStats.self, from: data) {
+            stats = live
+        } else {
+            stats = QueryStatsStore.read()
+        }
+    }
+    func resetStats() async {
+        _ = await message(FilterStore.resetStatsMessage)
+        QueryStatsStore.clear()
+        stats = QueryStats()
     }
     func refreshDiagnostics() {
         guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else {
@@ -187,6 +202,8 @@ enum TunnelStatus {
 
 struct ContentView: View {
     @EnvironmentObject var model: TunnelModel
+    @EnvironmentObject var filters: FilterModel
+    @AppStorage(AppSettings.showHomeStats) private var showStats = true
     @State private var confirm = false
 
     private var displayedStatus: TunnelStatus { model.busy ? .starting : model.status }
@@ -196,30 +213,15 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statusCard
-                    NavigationLink { FiltersView() } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(.teal)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Filters").font(.headline).foregroundStyle(.primary)
-                                Text("Blocklists, custom rules & recent queries")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.forward")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        .multilineTextAlignment(.leading)
-                        .padding(16)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 22))
-                        .contentShape(RoundedRectangle(cornerRadius: 22))
+                    if showStats {
+                        HomeStatsCard(summary: model.stats.summary(),
+                                      showBlocked: filters.settings.enabled && filters.entries > 0,
+                                      live: model.status == .active)
                     }
-                    .buttonStyle(.plain)
+                    HomeLink(title: "Filters", subtitle: "Blocklists, custom rules & recent queries",
+                             systemImage: "line.3.horizontal.decrease.circle.fill", tint: .teal) { FiltersView() }
+                    HomeLink(title: "Settings", subtitle: "Home screen, statistics & about",
+                             systemImage: "gearshape.fill", tint: .gray) { SettingsView() }
                     Text("DNS only. Does not encrypt your traffic.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -231,6 +233,14 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .task(id: showStats) {
+                // Refresh while the home screen is visible; cancelled when it is covered.
+                while showStats, !Task.isCancelled {
+                    await model.refreshStats()
+                    try? await Task.sleep(for: .seconds(15))
+                }
+            }
+            .onChange(of: model.status) { if showStats { Task { await model.refreshStats() } } }
             .navigationTitle("Pocket DNS")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -343,6 +353,9 @@ private struct DebugView: View {
                 Button("Refresh counters") { model.refreshDiagnostics() }
                 output(model.diagnostics.isEmpty ? "No counters loaded." : model.diagnostics)
             }
+            Section("Network tools") {
+                NavigationLink("Lookup & port test") { NetworkDiagnosticView() }
+            }
             Section("Stability log") {
                 Text("The last \(StabilityLog.capacity) tunnel events are kept on this device. No domains or query contents are saved.")
                 HStack {
@@ -371,9 +384,6 @@ private struct DebugView: View {
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityLabel("Stability log entries")
             }
-            Section("Network tools") {
-                NavigationLink("Lookup & port test") { NetworkDiagnosticView() }
-            }
             Section("Verification") {
                 Text("Tests TCP through the active tunnel, then fresh IPv4-only and IPv6-only recursion plus DNSSEC. No VPN is started automatically. May take three minutes; keep the app open and avoid switching networks.")
                 Button("Run verification") { model.runVerification() }
@@ -384,15 +394,6 @@ private struct DebugView: View {
                 Button("Test recursion and DNSSEC") { model.runProbe() }
                     .disabled(model.verificationRunning || model.resolverProbeRunning)
                 output(model.probe)
-            }
-            Section("About") {
-                Link("Uses Unbound by NLnet Labs", destination: URL(string: "https://nlnetlabs.nl/projects/unbound/")!)
-                Text("An independent app, not affiliated with NLnet Labs.")
-            }
-            Section("Limitations") {
-                Text("IPv6-only NAT64 egress is experimental; DNS64 answer synthesis is not implemented. Long-running reliability is still being tested. Some lookups may fail while enabled.")
-                Text("DNSSEC authenticates answers, but recursive DNS traffic is not encrypted. Apps with their own DNS may bypass the local resolver.")
-                Text("Saved Wi-Fi and cellular DNS settings are not overwritten. The active VPN temporarily selects its local DNS destination.")
             }
         }
         .navigationTitle("Debug")
