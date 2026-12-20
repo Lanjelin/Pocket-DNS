@@ -99,8 +99,8 @@ the project as above.
 
 ## Current state (update me)
 _Last updated 2026-12-20._
-- Installed on the test iPhone: **0.4.3 (25)**, built from HEAD at the time of
-  install. Next build number: 26.
+- Installed on the test iPhone: **0.4.3 (25)** (local); TestFlight has build 13. The
+  project default build number is 25; use 26+ for the next build or upload.
 - Recent work: EDNS/DNSSEC-preserving replies; answer instead of drop for
   unsupported queries; queue bursts past 128 in flight; event-driven resolver;
   hourly stats with home card (Queries, Blocked, Answered, Avg reply) and
