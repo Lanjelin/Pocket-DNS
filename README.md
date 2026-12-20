@@ -78,7 +78,8 @@ iOS displays any packet tunnel; it does not mean your traffic is encrypted.
   not implemented yet.
 
 ## Install
-- **TestFlight:** a public beta link will be posted here when available.
+- **TestFlight (beta):** [join the Pocket DNS beta](https://testflight.apple.com/join/3SpAKha9).
+  Install Apple's TestFlight app first, then open the link on your iPhone.
 - **Build it yourself:** see [BUILDING.md](BUILDING.md). You need a Mac with
   Xcode and a paid Apple Developer membership: iOS only allows packet-tunnel
   apps to be signed by paid developer accounts.
@@ -111,5 +112,5 @@ tests and internals: [BUILDING.md](BUILDING.md).
 - Blocklist catalogue: [AdGuard HostlistsRegistry](https://github.com/AdguardTeam/HostlistsRegistry);
   each list has its own licence and maintainer.
 
-Their licence texts ship in the app under `Notices/`. Pocket DNS's own code:
-see [LICENSE](LICENSE).
+Their licence texts ship in the app under `Notices/`. Pocket DNS's own code
+is released under the [MIT License](LICENSE).
