@@ -40,7 +40,10 @@ Design: `README.md`. Build details: `BUILDING.md`. Investigations: `Reports/`.
   resolver/TCP tests driven by `Scripts/test-network.sh`.
 
 ## Machines and workflow
-- **Source of truth:** this git checkout on the Linux workspace host.
+- **Source of truth:** this repository, branch `main`, at
+  `<repo>` on the Linux host. No remote yet.
+  It became its own repository on 2026-12-20 (full history kept); the
+  workspace repository ignores it.
 - **Mac (the build Mac):** `<mac-copy>`, *not* a git checkout.
   Reach it through the agent node (`exec` with node the build Mac); plain SSH times
   out. Copy files over: tar the changed paths, serve briefly over the tailnet
@@ -89,8 +92,10 @@ the project as above.
 - Do not add Network Extension types beyond Packet Tunnel.
 
 ## Conventions
-- Commits: **unsigned** (`git -c commit.gpgsign=false commit`); the owner
-  signs later. GPG pinentry fails in agent shells anyway. Split by concern;
+- Commits: **signed** with the owner's key (`commit.gpgsign` is on). Agent
+  shells need `export GNUPGHOME=~/.config/gnupg`; signing works only while
+  the owner has unlocked gpg-agent (no pinentry in agent shells). If it
+  fails, commit with `-c commit.gpgsign=false` and tell the owner. Split by concern;
   fold build fixes into the commit they belong to (fixup + autosquash) only
   if nothing else sits on top and nothing was pushed.
 - Do not commit debug-only switches or hard-coded personal hosts.
@@ -113,6 +118,6 @@ _Last updated 2026-12-20._
   Mail slows), battery use, stats card on the device.
 - Upstream: Unbound 1.26.3 and OpenSSL 3.5.10 were the latest on
   2026-12-20. Root anchors include KSK-2017 and KSK-2024.
-- Open: all recent commits are unsigned (owner to sign before pushing).
-  The Mac copy of `Tests/` and `Package.swift` lags the repo (Linux runs the
+- All commits are signed (re-signed during the repository split).
+- Open:  The Mac copy of `Tests/` and `Package.swift` lags the repo (Linux runs the
   full portable suite).
