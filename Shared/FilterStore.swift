@@ -22,21 +22,40 @@ struct StabilityEvent: Codable, Identifiable {
         case ipv4Fallback = "Dual-stack timeout; retrying over IPv4"
         case pathConfigurationFailed = "Resolver path configuration failed"
         case resolverRebuilt = "Resolver rebuilt after repeated DNS timeouts"
+        case firstUsableReply = "First usable resolver reply after reconfiguration"
         case rebuildFailed = "Resolver rebuild failed; kept previous context"
+    }
+
+    enum Trigger: String, Codable {
+        case pathUpdate = "network path updated"
+        case checkingIPv6 = "network path updated; checking IPv6"
+        case ipv6ProbePassed = "IPv6 probe passed"
+        case nat64Discovered = "NAT64 prefix discovered"
+        case ipv4Fallback = "dual-stack timeout; IPv4 fallback"
+        case watchdog = "watchdog recovery"
     }
 
     var id = UUID()
     var date = Date()
     let kind: Kind
     let stopReason: Int?
+    var trigger: Trigger? = nil
 
     var label: String {
-        stopReason.map { "\(kind.rawValue) (reason \($0))" } ?? kind.rawValue
+        stopReason.map { "\(kind.rawValue) (reason \($0))" } ?? (trigger.map { "\(kind.rawValue) (\($0.rawValue))" } ?? kind.rawValue)
     }
 }
 
 /// Single writer on the tunnel state queue; the app only reads atomic snapshots.
 enum StabilityLog {
+    static let capacity = 200
+
+    static func plainText(_ events: [StabilityEvent]) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        return events.map { "\(formatter.string(from: $0.date))  \($0.label)" }.joined(separator: "\n")
+    }
+
     private static var directory: URL? {
         FilterStore.container?.appendingPathComponent("Stability", isDirectory: true)
     }
@@ -45,10 +64,10 @@ enum StabilityLog {
         guard let directory,
               let data = try? Data(contentsOf: directory.appendingPathComponent("events.json")),
               let events = try? JSONDecoder().decode([StabilityEvent].self, from: data) else { return [] }
-        return Array(events.suffix(64))
+        return Array(events.suffix(capacity))
     }
 
-    static func record(_ kind: StabilityEvent.Kind, stopReason: Int? = nil) {
+    static func record(_ kind: StabilityEvent.Kind, stopReason: Int? = nil, trigger: StabilityEvent.Trigger? = nil) {
         guard var directory else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -56,8 +75,8 @@ enum StabilityLog {
             values.isExcludedFromBackup = true
             try directory.setResourceValues(values)
             var events = read()
-            events.append(StabilityEvent(kind: kind, stopReason: stopReason))
-            let data = try JSONEncoder().encode(Array(events.suffix(64)))
+            events.append(StabilityEvent(kind: kind, stopReason: stopReason, trigger: trigger))
+            let data = try JSONEncoder().encode(Array(events.suffix(capacity)))
             try data.write(to: directory.appendingPathComponent("events.json"),
                            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {

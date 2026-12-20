@@ -21,9 +21,10 @@ final class Resolver: @unchecked Sendable {
     private var fallbackScheduled = false
     private var watchdog = ResolverWatchdog()
     private var recoveryPending = false
-    private let onEvent: ((StabilityEvent.Kind) -> Void)?
+    private var awaitingUsableReply: StabilityEvent.Trigger?
+    private let onEvent: ((StabilityEvent.Kind, StabilityEvent.Trigger?) -> Void)?
 
-    init(onEvent: ((StabilityEvent.Kind) -> Void)? = nil) {
+    init(onEvent: ((StabilityEvent.Kind, StabilityEvent.Trigger?) -> Void)? = nil) {
         self.onEvent = onEvent
     }
     private var started = false
@@ -128,14 +129,14 @@ final class Resolver: @unchecked Sendable {
                 // Capability flags can include an IPv6 route that cannot reach
                 // public authoritative DNS (observed on the build Mac). Keep working
                 // IPv4 while testing IPv6 before enabling it.
-                self.apply(.ipv4)
+                self.apply(.ipv4, trigger: .checkingIPv6)
                 self.ipv6Health = "checking direct IPv6 DNS"
                 let probe = IPv6Probe(queue: self.queue); self.ipv6Probe = probe
                 probe.start { [weak self] healthy in
                     guard let self, self.started, self.pathRevision == revision else { return }
                     self.ipv6Probe = nil
                     self.ipv6Health = healthy ? "IPv6 DNS probe passed" : "IPv6 DNS probe failed; keeping IPv4"
-                    if healthy { self.apply(.dualStack) }
+                    if healthy { self.apply(.dualStack, trigger: .ipv6ProbePassed) }
                 }
                 return
             }
@@ -149,17 +150,19 @@ final class Resolver: @unchecked Sendable {
                 let value = found ? String(cString: prefix) : nil
                 self?.queue.async { [weak self] in
                     guard let self, self.started, self.pathRevision == revision else { return }
-                    if let value { self.apply(.ipv6(nat64Prefix: value)) }
+                    if let value { self.apply(.ipv6(nat64Prefix: value), trigger: .nat64Discovered) }
                     else { self.networkDetail = "NAT64 not discovered; IPv4-only authoritative servers may fail. No upstream fallback." }
                 }
             }
         }
     }
 
-    private func apply(_ selected: EgressPolicy, recovery: Bool = false) {
+    private func apply(_ selected: EgressPolicy, trigger: StabilityEvent.Trigger = .pathUpdate) {
+        let recovery = trigger == .watchdog
         watchdog.resetEvidence()
         if selected == .offline {
-            onEvent?(.pathOffline)
+            awaitingUsableReply = nil
+            onEvent?(.pathOffline, trigger)
             usable = false; policy = selected; networkDetail = "No usable network path"
             // No old-socket retries while offline. Outstanding callers receive a
             // bounded explicit error; future queries fail immediately.
@@ -176,12 +179,13 @@ final class Resolver: @unchecked Sendable {
             if let old = context { pr_destroy(old) }
             context = new; replacing = false
             policy = selected; usable = true; networkDetail = "Network configuration applied; reachability not guaranteed"
-            if recovery { onEvent?(.resolverRebuilt) }
+            awaitingUsableReply = trigger
+            if recovery { onEvent?(.resolverRebuilt, trigger) }
             else {
                 switch selected {
-                case .ipv4: onEvent?(.ipv4)
-                case .dualStack: onEvent?(.dualStack)
-                case .ipv6(let prefix): onEvent?(prefix == nil ? .ipv6 : .nat64)
+                case .ipv4: onEvent?(.ipv4, trigger)
+                case .dualStack: onEvent?(.dualStack, trigger)
+                case .ipv6(let prefix): onEvent?(prefix == nil ? .ipv6 : .nat64, trigger)
                 case .offline: break
                 }
             }
@@ -191,10 +195,10 @@ final class Resolver: @unchecked Sendable {
         } catch {
             if recovery {
                 // The previous context is still intact. Keep serving with it.
-                onEvent?(.rebuildFailed)
+                onEvent?(.rebuildFailed, trigger)
                 return
             }
-            onEvent?(.pathConfigurationFailed)
+            onEvent?(.pathConfigurationFailed, trigger)
             usable = false
             networkDetail = "Network configuration failed: \(error.localizedDescription)"
             replacing = true
@@ -241,9 +245,9 @@ final class Resolver: @unchecked Sendable {
                 let revision = pathRevision
                 queue.async { [weak self] in
                     guard let self, self.started, self.pathRevision == revision else { return }
-                    self.onEvent?(.ipv4Fallback)
+                    self.onEvent?(.ipv4Fallback, nil)
                     self.ipv6Health = "Dual-stack query timed out; retrying with IPv4 only"
-                    self.apply(.ipv4)
+                    self.apply(.ipv4, trigger: .ipv4Fallback)
                 }
             }
             return
@@ -257,7 +261,13 @@ final class Resolver: @unchecked Sendable {
                 // NOERROR or NXDOMAIN is a usable reply. Neither SERVFAIL nor a
                 // deliberately bogus DNSSEC response is evidence of health.
                 let rcode = answer.wire[answer.wire.startIndex + 3] & 0x0f
-                if rcode == 0 || rcode == 3 { watchdog.resetEvidence() }
+                if rcode == 0 || rcode == 3 {
+                    watchdog.resetEvidence()
+                    if let trigger = awaitingUsableReply {
+                        awaitingUsableReply = nil
+                        onEvent?(.firstUsableReply, trigger)
+                    }
+                }
             }
         }
         request.completion(answer)
@@ -270,7 +280,7 @@ final class Resolver: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self, self.started, self.usable, self.pathRevision == revision else { return }
             self.recoveryPending = false
-            self.apply(self.policy, recovery: true)
+            self.apply(self.policy, trigger: .watchdog)
         }
     }
 
@@ -284,7 +294,7 @@ final class Resolver: @unchecked Sendable {
     func stop(completion: @escaping () -> Void = {}) {
         queue.async { [self] in
             started = false; usable = false; pathRevision &+= 1
-            recoveryPending = false; watchdog = ResolverWatchdog()
+            recoveryPending = false; watchdog = ResolverWatchdog(); awaitingUsableReply = nil
             monitor?.cancel(); monitor = nil
             ipv6Probe?.cancel(); ipv6Probe = nil
             timer?.cancel(); timer = nil

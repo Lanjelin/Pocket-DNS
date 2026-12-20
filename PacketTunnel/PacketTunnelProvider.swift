@@ -44,11 +44,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func startTunnel(options: [String : NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        let engine = Resolver { [weak self] kind in
+        let engine = Resolver { [weak self] kind, trigger in
             guard let self else { return }
             self.state.async {
                 guard self.running else { return }
-                StabilityLog.record(kind)
+                StabilityLog.record(kind, trigger: trigger)
             }
         }
         state.sync { loadFilter() }
