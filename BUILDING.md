@@ -35,8 +35,12 @@ at about 30 seconds. It supports split length prefixes, segmentation, ordered
 pipelining, retransmission and half-close. Extreme pipelining exceeding the
 bounded input buffer is rejected; it is not unlimited buffering.
 
-IP fragments/IPv6 extension headers, most EDNS options, Checking Disabled and
-non-IN questions remain unsupported. See the network policy above for egress.
+IP fragments and IPv6 extension headers remain unsupported. EDNS options
+(cookies, padding, client subnet) are accepted and ignored. Checking Disabled is
+accepted and echoed, but answers are still validated, so bogus data stays
+SERVFAIL. Queries the adapter cannot serve get an explicit reply rather than
+silence: FORMERR for malformed queries, BADVERS for EDNS versions other than 0,
+REFUSED for non-IN classes and NOTIMP for ANY, zone transfers and other opcodes. See the network policy above for egress.
 These limitations can still cause failures; this is an opt-in extended-test
 build, not production-ready DNS. Trust-anchor rotation, energy measurements,
 real-device TCP and overnight testing remain open.

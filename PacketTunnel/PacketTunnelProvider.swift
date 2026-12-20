@@ -162,8 +162,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     guard let packet = UDPPacket(data) else {
                         self.reject("unsupportedOrMalformedIPUDP"); continue
                     }
-                    guard let query = DNSQuestion(packet.dns) else {
-                        self.reject("unsupportedOrMalformedUDPDNS"); continue
+                    let query: DNSQuestion
+                    switch DNSQuestion.classify(packet.dns) {
+                    case .query(let parsed): query = parsed
+                    case .reply(let answer, let reason):
+                        // Answer unsupported queries so the client doesn't wait for a timeout.
+                        self.reject("udp." + reason)
+                        self.packetFlow.writePackets([packet.reply(answer)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
+                        continue
+                    case .ignore(let reason):
+                        self.reject("udp." + reason); continue
                     }
                     self.accepted &+= 1
                     let started = ProcessInfo.processInfo.systemUptime
@@ -190,9 +198,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func resolveTCP(_ data: Data, token: UInt64, generation: UInt64) {
         guard running, self.generation == generation else { return }
-        guard let question = DNSQuestion(data) else {
-            reject("unsupportedOrMalformedTCPDNS")
-            // Close invalid streams rather than leaving clients waiting indefinitely.
+        let question: DNSQuestion
+        switch DNSQuestion.classify(data) {
+        case .query(let parsed): question = parsed
+        case .reply(let answer, let reason):
+            reject("tcp." + reason)
+            answer.withUnsafeBytes { pt_answer(token, $0.bindMemory(to: UInt8.self).baseAddress, answer.count) }
+            return
+        case .ignore(let reason):
+            reject("tcp." + reason)
+            // Close streams that carry no answerable query rather than leaving clients waiting.
             pt_answer(token, nil, 0)
             return
         }

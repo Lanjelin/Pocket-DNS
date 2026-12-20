@@ -271,15 +271,12 @@ final class FilterSet: @unchecked Sendable {
 extension DNSQuestion {
     /// Blocked answer, AdGuard Home default style: 0.0.0.0 / :: for A / AAAA, NODATA otherwise.
     func blocked() -> Data {
-        var b = Array(bytes.prefix(questionEnd))
-        b[2] = 0x80 | (bytes[2] & 1)
-        b[3] = 0x80
-        for i in 6..<12 { b[i] = 0 }
         let rdata: [UInt8]? = type == 1 ? [0, 0, 0, 0] : type == 28 ? [UInt8](repeating: 0, count: 16) : nil
+        var answers: [[UInt8]] = []
         if let rdata {
-            b[7] = 1
-            b += [0xC0, 0x0C, UInt8(type >> 8), UInt8(type & 255), 0, 1, 0, 0, 0, 10, 0, UInt8(rdata.count)] + rdata
+            let header: [UInt8] = [0xC0, 0x0C, UInt8(type >> 8), UInt8(type & 255), 0, 1, 0, 0, 0, 10, 0, UInt8(rdata.count)]
+            answers.append(header + rdata)
         }
-        return Data(b)
+        return synthesized(rcode: 0, answers: answers)
     }
 }

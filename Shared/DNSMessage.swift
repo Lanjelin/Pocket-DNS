@@ -11,6 +11,16 @@ enum Wire {
     }
 }
 
+/// What the tunnel should do with an incoming DNS message.
+enum DNSIncoming {
+    /// A query to resolve.
+    case query(DNSQuestion)
+    /// Answer immediately with this error, so the client doesn't wait for a timeout.
+    case reply(Data, reason: String)
+    /// Not a query we can answer (too short or a response): send nothing.
+    case ignore(reason: String)
+}
+
 struct DNSQuestion {
     let bytes: [UInt8]
     let name: String
@@ -18,17 +28,39 @@ struct DNSQuestion {
     let questionEnd: Int
     let maximumReply: Int
     let dnssecOK: Bool
-    var hasEDNS: Bool { Wire.u16(bytes, 10) != 0 }
+    let hasEDNS: Bool
 
     init?(_ data: Data) {
+        guard case .query(let question) = Self.classify(data) else { return nil }
+        self = question
+    }
+
+    private init(bytes: [UInt8], name: String, type: UInt16, questionEnd: Int,
+                 maximumReply: Int, dnssecOK: Bool, hasEDNS: Bool) {
+        self.bytes = bytes; self.name = name; self.type = type; self.questionEnd = questionEnd
+        self.maximumReply = maximumReply; self.dnssecOK = dnssecOK; self.hasEDNS = hasEDNS
+    }
+
+    /// Every well-formed query gets an answer. Only messages too short to carry
+    /// an ID, and responses, are ignored.
+    static func classify(_ data: Data) -> DNSIncoming {
         let b = [UInt8](data)
-        guard b.count >= 17, b.count <= 4096, b[2] & 0xFE == 0, b[3] & 0xC0 == 0,
-              Wire.u16(b, 4) == 1, Wire.u16(b, 6) == 0, Wire.u16(b, 8) == 0 else { return nil }
+        guard b.count >= 12 else { return .ignore(reason: "shortDNSHeader") }
+        guard b[2] & 0x80 == 0 else { return .ignore(reason: "dnsResponseReceived") }
+        // Header-only replies copy the ID, opcode and RD bit (RFC 1035 4.1.1).
+        func headerOnly(_ rcode: UInt8, _ reason: String) -> DNSIncoming {
+            .reply(Data(b[0..<2] + [0x80 | (b[2] & 0x79), 0x80 | rcode, 0, 0, 0, 0, 0, 0, 0, 0]), reason: reason)
+        }
+        guard b[2] & 0x78 == 0 else { return headerOnly(4, "unsupportedOpcode") }
+        guard b.count <= 4096 else { return headerOnly(1, "oversizedQuery") }
+        guard Wire.u16(b, 4) == 1, Wire.u16(b, 6) == 0, Wire.u16(b, 8) == 0, Wire.u16(b, 10) <= 1 else {
+            return headerOnly(1, "malformedQueryCounts")
+        }
         var i = 12, labels: [String] = []
         while i < b.count {
             let count = Int(b[i]); i += 1
             if count == 0 { break }
-            guard count <= 63, i+count < b.count else { return nil }
+            guard count <= 63, i+count < b.count else { return headerOnly(1, "malformedQueryName") }
             let label = b[i..<i+count]
             // Presentation escaping prevents labels containing dots becoming extra labels.
             labels.append(label.map { n in
@@ -36,33 +68,57 @@ struct DNSQuestion {
                 return String(format: "\\%03d", n)
             }.joined())
             i += count
-            guard i-12 <= 254 else { return nil }
+            guard i-12 <= 254 else { return headerOnly(1, "malformedQueryName") }
         }
-        guard i <= b.count, b[i-1] == 0, i+4 <= b.count, Wire.u16(b, i+2) == 1 else { return nil }
-        type = Wire.u16(b, i)
-        guard type != 0, type < 249 || type > 255 else { return nil }
-        questionEnd = i+4
-        var limit = 512, dnssec = false
-        let additional = Wire.u16(b, 10)
-        if additional == 1 {
+        guard i <= b.count, b[i-1] == 0, i+4 <= b.count else { return headerOnly(1, "malformedQueryName") }
+        let type = Wire.u16(b, i), qclass = Wire.u16(b, i+2)
+        let questionEnd = i+4
+        var limit = 512, dnssec = false, edns = false, version: UInt8 = 0
+        if Wire.u16(b, 10) == 1 {
             let o = questionEnd
-            guard b.count >= o+11, b[o] == 0, Wire.u16(b,o+1) == 41,
-                  b[o+5] == 0, b[o+6] == 0, b[o+7] & 0x7F == 0, b[o+8] == 0,
-                  Wire.u16(b,o+9) == 0, b.count == o+11 else { return nil }
-            limit = max(512, min(1232, Int(Wire.u16(b,o+3)))); dnssec = b[o+7] & 0x80 != 0
-        } else { guard additional == 0, b.count == questionEnd else { return nil } }
-        // Checking Disabled cannot be honoured by this validating-only prototype.
-        guard b[3] & 0x10 == 0 else { return nil }
-        bytes = b; name = labels.joined(separator: ".") + "."; maximumReply = limit; dnssecOK = dnssec
+            guard b.count >= o+11, b[o] == 0, Wire.u16(b, o+1) == 41 else { return headerOnly(1, "unsupportedAdditionalRecord") }
+            let end = o + 11 + Int(Wire.u16(b, o+9))
+            guard end == b.count else { return headerOnly(1, "malformedEDNS") }
+            // Options such as cookies, padding and client subnet are valid but
+            // not used here; check their framing and otherwise ignore them.
+            var option = o + 11
+            while option < end {
+                guard option + 4 <= end else { return headerOnly(1, "malformedEDNS") }
+                option += 4 + Int(Wire.u16(b, option + 2))
+            }
+            guard option == end else { return headerOnly(1, "malformedEDNS") }
+            edns = true; version = b[o+6]
+            limit = max(512, min(1232, Int(Wire.u16(b, o+3)))); dnssec = b[o+7] & 0x80 != 0
+        } else if b.count != questionEnd {
+            return headerOnly(1, "trailingQueryBytes")
+        }
+        let q = DNSQuestion(bytes: b, name: labels.joined(separator: ".") + ".", type: type, questionEnd: questionEnd,
+                            maximumReply: limit, dnssecOK: dnssec, hasEDNS: edns)
+        // RFC 6891 6.1.3: unknown EDNS version gets BADVERS (16) with our version, 0.
+        if version != 0 { return .reply(q.error(16), reason: "unsupportedEDNSVersion") }
+        if qclass != 1 { return .reply(q.error(5), reason: "unsupportedQueryClass") }
+        if type == 0 { return .reply(q.error(1), reason: "malformedQueryType") }
+        // Zone transfers, TSIG/TKEY, MAILA/MAILB and ANY are not offered (RFC 8482 permits refusing ANY).
+        if (249...255).contains(type) { return .reply(q.error(4), reason: "unsupportedQueryType") }
+        // Checking Disabled is accepted, but answers are still validated: bogus data stays SERVFAIL.
+        return .query(q)
     }
 
-    func error(_ rcode: UInt8, truncated: Bool = false) -> Data {
+    /// A reply built here rather than by Unbound: errors and filter answers.
+    /// Echoes RD and CD, and includes OPT when the client sent one.
+    func synthesized(rcode: UInt16, truncated: Bool = false, answers: [[UInt8]] = []) -> Data {
         var b = Array(bytes.prefix(questionEnd))
         b[2] = 0x80 | (bytes[2] & 1) | (truncated ? 2 : 0)
-        b[3] = 0x80 | rcode
+        b[3] = 0x80 | (bytes[3] & 0x10) | UInt8(rcode & 15)
         for i in 6..<12 { b[i] = 0 }
-        if hasEDNS { appendOPT(to: &b, extendedCode: 0) }
+        Wire.put16(UInt16(answers.count), &b, 6)
+        for record in answers { b += record }
+        if hasEDNS { appendOPT(to: &b, extendedCode: UInt8(rcode >> 4)) }
         return Data(b)
+    }
+
+    func error(_ rcode: UInt16, truncated: Bool = false) -> Data {
+        synthesized(rcode: rcode, truncated: truncated)
     }
 
     private func appendOPT(to b: inout [UInt8], extendedCode: UInt8) {
@@ -83,7 +139,7 @@ struct DNSQuestion {
         b[0] = bytes[0]; b[1] = bytes[1]
         b.replaceSubrange(12..<questionEnd, with: bytes[12..<questionEnd])
         b[2] = (b[2] & 0xFE) | (bytes[2] & 1)
-        b[3] &= ~UInt8(0x30)
+        b[3] = (b[3] & ~UInt8(0x30)) | (bytes[3] & 0x10)
         if secure && (dnssecOK || bytes[3] & 0x20 != 0) { b[3] |= 0x20 }
         guard let formatted = formatRecords(b) else { return error(2) }
         if formatted.count > (tcp ? 65535 : maximumReply) { return error(0, truncated: true) }
@@ -121,7 +177,7 @@ struct DNSQuestion {
                     extendedCode = b[cursor + 4]
                     continue
                 }
-                if !dnssecOK && unsolicited.contains(kind) && !(section == 0 && (kind == type || type == 255)) {
+                if !dnssecOK && unsolicited.contains(kind) && !(section == 0 && kind == type) {
                     continue
                 }
                 writeName(owner, to: &out, names: &names)

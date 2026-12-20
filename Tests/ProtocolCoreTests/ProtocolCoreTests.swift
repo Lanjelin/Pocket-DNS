@@ -24,9 +24,62 @@ final class ProtocolCoreTests: XCTestCase {
         XCTAssertTrue(q.dnssecOK); XCTAssertEqual(q.maximumReply,1232)
         XCTAssertNil(DNSQuestion(Data(query(extra:[0,0,41,4,0,0,1,0,0,0,0]))))
     }
-    func testRejectUnsupportedCDAndOptions() {
-        var b=query(); b[3] = 0x10; XCTAssertNil(DNSQuestion(Data(b)))
-        XCTAssertNil(DNSQuestion(Data(query(extra:[0,0,41,4,0,0,0,0,0,0,4,0,10,0,0]))))
+    func testOptionsAndCheckingDisabledAreAccepted() throws {
+        let cookie: [UInt8] = [0,0,41,4,208,0,0,0,0,0,12, 0,10,0,8, 1,2,3,4,5,6,7,8]
+        let padding: [UInt8] = [0,0,41,4,208,0,0,0,0,0,4, 0,12,0,0]
+        let subnet: [UInt8] = [0,0,41,4,208,0,0,0,0,0,11, 0,8,0,7, 0,1,24,0, 192,0,2]
+        for opt in [cookie, padding, subnet] {
+            let q = try XCTUnwrap(DNSQuestion(Data(query(extra: opt))))
+            XCTAssertTrue(q.hasEDNS)
+            // Options are not echoed; the reply carries a plain OPT.
+            XCTAssertEqual(Array(q.error(2).suffix(11)), [0,0,41,4,208,0,0,0,0,0,0])
+        }
+        var cd = query(); cd[3] = 0x10
+        let q = try XCTUnwrap(DNSQuestion(Data(cd)))
+        XCTAssertEqual([UInt8](q.error(2))[3], 0x92)
+        var answer = [UInt8](q.error(0)); answer[3] = 0x80
+        XCTAssertEqual([UInt8](q.response(Data(answer), secure: false, bogus: false, failed: false))[3] & 0x10, 0x10)
+        XCTAssertEqual([UInt8](q.blocked())[3] & 0x10, 0x10)
+    }
+
+    private func refusal(_ b: [UInt8]) -> (Data, String)? {
+        if case .reply(let data, let reason) = DNSQuestion.classify(Data(b)) { return (data, reason) }
+        return nil
+    }
+
+    func testUnsupportedQueriesGetExplicitReplies() throws {
+        // Unknown EDNS version: BADVERS = extended code 1, header code 0, OPT version 0.
+        let (badvers, _) = try XCTUnwrap(refusal(query(extra: [0,0,41,4,0,0,1,0,0,0,0])))
+        let v = [UInt8](badvers)
+        XCTAssertEqual(v[3] & 15, 0); XCTAssertEqual(Array(v.suffix(11)), [0,0,41,4,0,1,0,0,0,0,0])
+        // ANY and other meta types: NOTIMP, question echoed.
+        var any = query(); Wire.put16(255, &any, any.count - 4)
+        let (notimp, _) = try XCTUnwrap(refusal(any))
+        XCTAssertEqual([UInt8](notimp), [0x12,0x34,0x81,0x84,0,1,0,0,0,0,0,0] + Array(any[12...]))
+        // Non-IN class: REFUSED.
+        var chaos = query(); Wire.put16(3, &chaos, chaos.count - 2)
+        XCTAssertEqual([UInt8](try XCTUnwrap(refusal(chaos)).0)[3] & 15, 5)
+        // Other opcodes: header-only NOTIMP, opcode copied.
+        var status = query(); status[2] = 0x11
+        XCTAssertEqual([UInt8](try XCTUnwrap(refusal(status)).0), [0x12,0x34,0x91,0x84,0,0,0,0,0,0,0,0])
+        // Malformed: header-only FORMERR.
+        for bad in [query() + [0], query(extra: [0,0,41,4,0,0,0,0,0,0,4, 0,10,0,9]), { var b = query(); b[5] = 2; return b }()] {
+            XCTAssertEqual([UInt8](try XCTUnwrap(refusal(bad)).0), [0x12,0x34,0x81,0x81,0,0,0,0,0,0,0,0])
+        }
+    }
+
+    func testResponsesAndShortMessagesAreIgnored() {
+        var response = query(); response[2] |= 0x80
+        for b in [response, Array(query().prefix(11))] {
+            guard case .ignore = DNSQuestion.classify(Data(b)) else { return XCTFail("expected ignore") }
+        }
+    }
+
+    func testBlockedReplyIncludesOPTForEDNSClients() throws {
+        let q = try XCTUnwrap(DNSQuestion(Data(query(extra: [0,0,41,4,208,0,0,0x80,0,0,0]))))
+        let r = [UInt8](q.blocked())
+        XCTAssertEqual(Wire.u16(r, 6), 1); XCTAssertEqual(Wire.u16(r, 10), 1)
+        XCTAssertEqual(Array(r.suffix(15)), [0,0,0,0] + [0,0,41,4,208,0,0,0x80,0,0,0])
     }
     func testBogusProducesServfailWithoutAD() throws {
         let q=try XCTUnwrap(DNSQuestion(Data(query())))
