@@ -171,9 +171,9 @@ enum TunnelStatus {
 
     var subtitle: LocalizedStringKey {
         switch self {
-        case .active: "This iPhone is routing DNS through Pocket DNS."
-        case .off: "Resolve names directly on this device."
-        default: "The local DNS tunnel is changing state."
+        case .active: "Routing DNS through Pocket DNS"
+        case .off: "Resolve names directly on this device"
+        default: "The local DNS tunnel is changing state"
         }
     }
 
