@@ -9,6 +9,8 @@ int pr_submit(pr_resolver *, const char *name, int type, uint64_t token, void *u
 void pr_poll(pr_resolver *);
 void pr_destroy(pr_resolver *);
 const char *pr_version(void);
+/* Maximum in-flight lookups per resolver; pr_submit returns -100 beyond it. */
+int pr_capacity(void);
 
 #include "../TCPBridge/TCPBridge.h"
 

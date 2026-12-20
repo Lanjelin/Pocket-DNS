@@ -104,7 +104,10 @@ xcrun clang -IResolverBridge -IVendor/macosx/include \
 
 Tests: example.com A, a DNSSEC-valid answer at dnssec.works, and deliberately
 bogus dnssec-failed.org. The last must be marked bogus, not merely time out.
-The bridge cancels requests after 15 seconds and caps in-flight queries at 32.
+The bridge cancels requests after 15 seconds and caps in-flight queries at 128
+per context. Further lookups wait in a queue of up to 512, oldest first; a
+queued lookup older than 10 seconds fails instead of taking a slot. Only a full
+queue fails a lookup immediately.
 
 ## Physical-device resolver test (no VPN)
 Tap **Test recursion and DNSSEC**, keeping the app open. A Debug build also

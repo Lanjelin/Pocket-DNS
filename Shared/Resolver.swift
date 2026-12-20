@@ -38,8 +38,16 @@ final class Resolver: @unchecked Sendable {
         let name: String
         let type: UInt16
         let completion: (ResolverAnswer) -> Void
+        let accepted = ProcessInfo.processInfo.systemUptime
     }
+    /// Submitted to the current libunbound context; never more than `capacity`.
     private var requests: [UInt64: Request] = [:]
+    /// Waiting for a free slot, oldest first. Bursts queue here instead of failing.
+    private var backlog: [(token: UInt64, request: Request)] = []
+    private static let capacity = Int(pr_capacity())
+    private static let backlogLimit = 512
+    /// Clients have usually given up by now; don't spend a slot on the lookup.
+    private static let backlogExpiry: TimeInterval = 10
     var version: String { String(cString: pr_version()) }
 
     func start() throws {
@@ -169,8 +177,7 @@ final class Resolver: @unchecked Sendable {
             replacing = true
             if let ctx = context { pr_destroy(ctx); context = nil }
             replacing = false
-            let pending = requests; requests.removeAll()
-            for request in pending.values { request.completion(Self.failure(-104)) }
+            failAll(-104)
             return
         }
         do {
@@ -192,6 +199,7 @@ final class Resolver: @unchecked Sendable {
             // pr_destroy cancelled old work without delivering it. Resubmit once
             // on the new context, preserving the client's callback and token.
             for token in Array(requests.keys) { submit(token) }
+            drainBacklog()
         } catch {
             if recovery {
                 // The previous context is still intact. Keep serving with it.
@@ -204,8 +212,7 @@ final class Resolver: @unchecked Sendable {
             replacing = true
             if let old = context { pr_destroy(old); context = nil }
             replacing = false
-            let pending = requests; requests.removeAll()
-            for request in pending.values { request.completion(Self.failure(-105)) }
+            failAll(-105)
         }
     }
 
@@ -215,12 +222,39 @@ final class Resolver: @unchecked Sendable {
     func resolve(_ name: String, type: UInt16, completion: @escaping (ResolverAnswer) -> Void) {
         queue.async { [self] in
             guard started, usable, context != nil else { completion(Self.failure(-104)); return }
-            guard requests.count < 32 else { completion(Self.failure(-100)); return }
             nextToken &+= 1
             let token = nextToken
-            requests[token] = Request(name: name, type: type, completion: completion)
+            let request = Request(name: name, type: type, completion: completion)
+            if requests.count < Self.capacity {
+                requests[token] = request
+                submit(token)
+            } else if backlog.count < Self.backlogLimit {
+                backlog.append((token, request))
+            } else {
+                completion(Self.failure(-100))
+            }
+        }
+    }
+
+    /// Submits queued lookups while slots are free. Safe inside a libunbound
+    /// callback: a slot is released before its callback runs.
+    private func drainBacklog() {
+        while requests.count < Self.capacity, usable, context != nil, !backlog.isEmpty {
+            let (token, request) = backlog.removeFirst()
+            if ProcessInfo.processInfo.systemUptime - request.accepted > Self.backlogExpiry {
+                request.completion(Self.failure(-106))
+                continue
+            }
+            requests[token] = request
             submit(token)
         }
+    }
+
+    /// Fails submitted and queued lookups exactly once.
+    private func failAll(_ code: Int32) {
+        let pending = Array(requests.values) + backlog.map(\.request)
+        requests.removeAll(); backlog.removeAll()
+        for request in pending { request.completion(Self.failure(code)) }
     }
 
     private func submit(_ token: UInt64) {
@@ -271,6 +305,7 @@ final class Resolver: @unchecked Sendable {
             }
         }
         request.completion(answer)
+        drainBacklog()
     }
 
     private func scheduleRecovery() {
@@ -287,7 +322,8 @@ final class Resolver: @unchecked Sendable {
     func diagnostics(completion: @escaping ([String: Any]) -> Void) {
         queue.async { [self] in
             completion(["egress": policy.description, "networkDetail": networkDetail,
-                        "networkUsable": usable && started, "ipv6Health": ipv6Health, "pendingQueries": requests.count])
+                        "networkUsable": usable && started, "ipv6Health": ipv6Health,
+                        "pendingQueries": requests.count, "queuedQueries": backlog.count])
         }
     }
 
@@ -299,8 +335,7 @@ final class Resolver: @unchecked Sendable {
             ipv6Probe?.cancel(); ipv6Probe = nil
             timer?.cancel(); timer = nil
             if let ctx = context { pr_destroy(ctx); context = nil }
-            let pending = requests; requests.removeAll()
-            for request in pending.values { request.completion(Self.failure(-103)) }
+            failAll(-103)
             completion()
         }
     }

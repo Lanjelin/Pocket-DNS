@@ -65,6 +65,20 @@ struct LifecycleTest {
         precondition(rebuiltResults.snapshot().count == 1 && rebuiltResults.snapshot()[0].secure)
         stop(recovering)
         print("Resolver watchdog: repeated timeout rebuild and DNSSEC resolution afterward PASS")
+        // A burst larger than the in-flight cap queues instead of failing.
+        let burst=Resolver();try burst.testStart(anchorsPath:anchors)
+        let burstCount=300, burstDone=DispatchSemaphore(value:0), burstResults=Results()
+        for i in 0..<burstCount {
+            burst.resolve("example.com.",type:i.isMultiple(of:2) ? 1 : 28) {
+                burstResults.add($0); if burstResults.snapshot().count==burstCount { burstDone.signal() }
+            }
+        }
+        wait(burstDone,60)
+        let failed=burstResults.snapshot().filter { $0.error != 0 }
+        precondition(failed.isEmpty, "Burst lookups failed: \(failed.map(\.error))")
+        precondition(status(burst)["queuedQueries"] as? Int == 0 && status(burst)["pendingQueries"] as? Int == 0)
+        stop(burst)
+        print("Resolver burst: \(burstCount) concurrent lookups queued past the in-flight cap PASS")
         // Real NWPathMonitor + direct IPv6 probe: no signing or VPN activation.
         let live=Resolver();try live.testStart(anchorsPath:anchors,monitorNetwork:true)
         Thread.sleep(forTimeInterval:4)

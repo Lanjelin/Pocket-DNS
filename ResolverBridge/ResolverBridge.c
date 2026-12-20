@@ -6,7 +6,8 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include <unistd.h>
-#define LIMIT 32
+/* In-flight lookups per context. Swift queues anything beyond this. */
+#define LIMIT 128
 #ifndef PR_TIMEOUT_SECONDS
 #define PR_TIMEOUT_SECONDS 15
 #endif
@@ -42,7 +43,7 @@ pr_resolver *pr_create_network(const char *anchors,int ipv4,int ipv6,const char 
  if (!r) { snprintf(error,length,"Out of memory"); return NULL; }
  r->ctx = ub_ctx_create();
  if (!r->ctx) { snprintf(error,length,"Could not create Unbound context"); free(r); return NULL; }
- const char *opts[][2] = {{"module-config:","validator iterator"},{"msg-cache-size:","2m"},{"rrset-cache-size:","4m"},{"key-cache-size:","1m"},{"neg-cache-size:","1m"},{"outgoing-range:","64"},{"num-queries-per-thread:","32"},{"edns-buffer-size:","1232"},{"harden-dnssec-stripped:","yes"}};
+ const char *opts[][2] = {{"module-config:","validator iterator"},{"msg-cache-size:","2m"},{"rrset-cache-size:","4m"},{"key-cache-size:","1m"},{"neg-cache-size:","1m"},{"outgoing-range:","64"},{"num-queries-per-thread:","128"},{"edns-buffer-size:","1232"},{"harden-dnssec-stripped:","yes"}};
  int e = 0;
  for (size_t i=0; i<sizeof(opts)/sizeof(opts[0]); i++) if ((e=ub_ctx_set_option(r->ctx,opts[i][0],opts[i][1]))) goto fail;
  const char *network[][2]={{"do-ip4:",ipv4?"yes":"no"},{"do-ip6:",ipv6?"yes":"no"},
@@ -90,3 +91,4 @@ void pr_destroy(pr_resolver *r) {
  free(r);
 }
 const char *pr_version(void) { return ub_version(); }
+int pr_capacity(void) { return LIMIT; }
