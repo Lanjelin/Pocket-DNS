@@ -72,9 +72,7 @@ project. Restore the two `Info.plist` files if only key order changed.
 - Do not add Network Extension types beyond Packet Tunnel.
 
 ## Conventions
-- Branch `main`. Commits are GPG-signed by the maintainer's key when its agent
-  is unlocked (setup in `local/NOTES.md`); if signing fails, commit with
-  `-c commit.gpgsign=false` and say so. Split commits by concern.
+- Split commits by concern. Branch, signing and push workflow: `local/NOTES.md`.
 - Nothing setup-specific in tracked files: no machine or device names,
   hostnames, home paths, team IDs or UDIDs. Those go in `local/`.
 - Do not commit debug-only switches or hard-coded personal hosts.
