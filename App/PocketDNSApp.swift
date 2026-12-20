@@ -204,7 +204,6 @@ struct ContentView: View {
     @EnvironmentObject var model: TunnelModel
     @EnvironmentObject var filters: FilterModel
     @AppStorage(AppSettings.showHomeStats) private var showStats = true
-    @State private var confirm = false
 
     private var displayedStatus: TunnelStatus { model.busy ? .starting : model.status }
 
@@ -252,12 +251,6 @@ struct ContentView: View {
                     .accessibilityLabel("Debug")
                 }
             }
-            .alert("Enable experimental DNS?", isPresented: $confirm) {
-                Button("Enable") { model.enable() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This may replace the active VPN and interrupt DNS. Use Stop DNS or iOS Settings → VPN to restore normal DNS.")
-            }
         }
     }
 
@@ -294,7 +287,7 @@ struct ContentView: View {
             .multilineTextAlignment(.center)
 
             if state == .off {
-                Button { confirm = true } label: {
+                Button { model.enable() } label: {
                     Label("Enable DNS", systemImage: "power")
                         .frame(maxWidth: .infinity)
                 }
