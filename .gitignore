@@ -11,3 +11,4 @@ DerivedDataSigned/
 DerivedData*/
 .DS_Store
 __pycache__/
+local/

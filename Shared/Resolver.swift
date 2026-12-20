@@ -168,7 +168,7 @@ final class Resolver: @unchecked Sendable {
             guard let self, self.started, self.pathRevision == revision else { return }
             if selected == .dualStack {
                 // Capability flags can include an IPv6 route that cannot reach
-                // public authoritative DNS (observed on the build Mac). Keep working
+                // public authoritative DNS (observed on a test Mac). Keep working
                 // IPv4 while testing IPv6 before enabling it.
                 self.apply(.ipv4, trigger: .checkingIPv6)
                 self.ipv6Health = "checking direct IPv6 DNS"
