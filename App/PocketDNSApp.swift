@@ -350,8 +350,19 @@ private struct DebugView: View {
         Form {
             Section("Tunnel diagnostics") {
                 LabeledContent("Pocket DNS", value: versionLabel)
-                Button("Refresh counters") { model.refreshDiagnostics() }
+                Button("Refresh counters") { model.refreshDiagnostics(); Task { await model.refreshStats() } }
                 output(model.diagnostics.isEmpty ? "No counters loaded." : model.diagnostics)
+            }
+            Section {
+                let day = model.stats.summary()
+                LabeledContent("Queries", value: day.queries.formatted())
+                LabeledContent("Blocked", value: day.blocked.formatted())
+                LabeledContent("Failed (timeout, error or bogus)", value: day.failed.formatted())
+                LabeledContent("DNSSEC-signed answers", value: day.secureShare.map {
+                    "\(day.secure.formatted()) · \($0.formatted(.percent.precision(.fractionLength(1))))"
+                } ?? "–")
+            } header: { Text("Last 24 hours") } footer: {
+                Text("Signed answers were proven genuine with DNSSEC. Many large sites don't sign their domains, so a low share is normal; forged answers for signed domains are rejected and counted as failed.")
             }
             Section("Network tools") {
                 NavigationLink("Lookup & port test") { NetworkDiagnosticView() }
@@ -398,6 +409,7 @@ private struct DebugView: View {
         }
         .navigationTitle("Debug")
         .onAppear(perform: refreshLog)
+        .task { await model.refreshStats() }
     }
 
     private func refreshLog() {

@@ -20,7 +20,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Show statistics", isOn: $showHomeStats)
             } header: { Text("Home screen") } footer: {
-                Text("Queries, blocked lookups, DNSSEC-validated answers and average reply time for the last 24 hours. Only hourly counts are stored; no domain names.")
+                Text("Queries, blocked lookups, the share answered without a timeout or error, and average reply time for the last 24 hours. Only hourly counts are stored; no domain names.")
             }
             Section {
                 Button("Reset statistics", role: .destructive) { confirmReset = true }
@@ -102,7 +102,7 @@ struct HomeStatsCard: View {
                          detail: summary.blockedShare.map { $0.formatted(.percent.precision(.fractionLength(0))) },
                          accent: Self.blockedBar)
                 }
-                tile(summary.secureShare.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "–", "Validated")
+                tile(summary.answeredShare.map { percent($0) } ?? "–", "Answered")
                 tile(summary.averageLatencyMs.map { latency($0) } ?? "–", "Avg reply")
             }
             bars
@@ -155,6 +155,11 @@ struct HomeStatsCard: View {
         .accessibilityHidden(true)
     }
 
+    private func percent(_ share: Double) -> String {
+        // Never round a failure up to a perfect score.
+        share < 1 && share >= 0.995 ? ">99%" : share.formatted(.percent.precision(.fractionLength(0)))
+    }
+
     private func latency(_ ms: Double) -> String {
         ms >= 1000 ? (ms / 1000).formatted(.number.precision(.fractionLength(1))) + " s"
                    : "\(Int(ms.rounded())) ms"
@@ -163,7 +168,7 @@ struct HomeStatsCard: View {
     private var accessibilityText: String {
         var parts = ["Last 24 hours: \(summary.queries) queries"]
         if showBlocked { parts.append("\(summary.blocked) blocked") }
-        if let share = summary.secureShare { parts.append("\(share.formatted(.percent.precision(.fractionLength(0)))) validated") }
+        if let share = summary.answeredShare { parts.append("\(percent(share)) answered") }
         if let ms = summary.averageLatencyMs { parts.append("average reply \(latency(ms))") }
         return parts.joined(separator: ", ")
     }

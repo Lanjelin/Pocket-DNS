@@ -22,6 +22,8 @@ struct QueryStats: Codable, Equatable, Sendable {
 
         var blockedShare: Double? { queries > 0 ? Double(blocked) / Double(queries) : nil }
         var secureShare: Double? { answered > 0 ? Double(secure) / Double(answered) : nil }
+        /// Share of non-blocked queries that got an answer (NXDOMAIN counts; timeouts, errors and bogus don't).
+        var answeredShare: Double? { answered + failed > 0 ? Double(answered) / Double(answered + failed) : nil }
         var averageLatencyMs: Double? { answered > 0 ? latencyMs / Double(answered) : nil }
     }
 

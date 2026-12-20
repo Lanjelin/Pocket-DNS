@@ -20,6 +20,7 @@ final class QueryStatsTests: XCTestCase {
         XCTAssertEqual(s.averageLatencyMs, 20)       // blocked and failed don't skew latency
         XCTAssertEqual(s.blockedShare, 0.25)
         XCTAssertEqual(s.secureShare, 0.5)
+        XCTAssertEqual(s.answeredShare, 2.0 / 3.0)   // blocked queries are left out
     }
 
     func testSummaryCoversOnlyTheLast24HoursZeroFilled() {
@@ -49,6 +50,7 @@ final class QueryStatsTests: XCTestCase {
         XCTAssertEqual(s.queries, 0)
         XCTAssertNil(s.blockedShare)
         XCTAssertNil(s.averageLatencyMs)
+        XCTAssertNil(s.answeredShare)
     }
 
     func testRoundTripsThroughJSON() throws {
