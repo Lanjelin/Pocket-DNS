@@ -18,6 +18,7 @@ struct DNSQuestion {
     let questionEnd: Int
     let maximumReply: Int
     let dnssecOK: Bool
+    var hasEDNS: Bool { Wire.u16(bytes, 10) != 0 }
 
     init?(_ data: Data) {
         let b = [UInt8](data)
@@ -60,14 +61,20 @@ struct DNSQuestion {
         b[2] = 0x80 | (bytes[2] & 1) | (truncated ? 2 : 0)
         b[3] = 0x80 | rcode
         for i in 6..<12 { b[i] = 0 }
+        if hasEDNS { appendOPT(to: &b, extendedCode: 0) }
         return Data(b)
+    }
+
+    private func appendOPT(to b: inout [UInt8], extendedCode: UInt8) {
+        Wire.put16(Wire.u16(b, 10) + 1, &b, 10)
+        b += [0, 0, 41, UInt8(maximumReply >> 8), UInt8(maximumReply & 255),
+              extendedCode, 0, dnssecOK ? 0x80 : 0, 0, 0, 0]
     }
 
     func response(_ wire: Data, secure: Bool, bogus: Bool, failed: Bool, tcp: Bool = false) -> Data {
         guard !failed, !bogus else { return error(2) }
         var b = [UInt8](wire)
         guard b.count >= questionEnd, Wire.u16(b,4) == 1 else { return error(2) }
-        if b.count > (tcp ? 65535 : maximumReply) { return error(0, truncated: true) }
         // libunbound normally constructs an uncompressed question. Don't modify offsets unless verified.
         guard b[12..<questionEnd].elementsEqual(bytes[12..<questionEnd], by: { a,b in
             let lower: (UInt8) -> UInt8 = { (65...90).contains($0) ? $0+32 : $0 }
@@ -78,6 +85,119 @@ struct DNSQuestion {
         b[2] = (b[2] & 0xFE) | (bytes[2] & 1)
         b[3] &= ~UInt8(0x30)
         if secure && (dnssecOK || bytes[3] & 0x20 != 0) { b[3] |= 0x20 }
-        return Data(b)
+        guard let formatted = formatRecords(b) else { return error(2) }
+        if formatted.count > (tcp ? 65535 : maximumReply) { return error(0, truncated: true) }
+        return Data(formatted)
+    }
+
+    /// Re-encode names before removing records: copying compressed records at a
+    /// new offset could leave pointers referring to the wrong names.
+    private func formatRecords(_ b: [UInt8]) -> [UInt8]? {
+        if !hasEDNS && (6..<12).allSatisfy({ b[$0] == 0 }) { return b }
+        var out = Array(b.prefix(questionEnd)), cursor = questionEnd
+        var names: [[UInt8]: Int] = [:]
+        var questionCursor = 12
+        _ = readName(b, at: &questionCursor, end: questionEnd)
+        var label = 12
+        while label < questionCursor - 1 {
+            names[Array(b[label..<questionCursor])] = label
+            label += Int(b[label]) + 1
+        }
+        var extendedCode: UInt8 = 0
+        var seenOPT = false
+        let unsolicited: Set<UInt16> = [24, 25, 30, 43, 46, 47, 48, 50, 51, 59, 60, 32768, 32769]
+        for section in 0..<3 {
+            let countOffset = 6 + section * 2
+            var count: UInt16 = 0
+            for _ in 0..<Wire.u16(b, countOffset) {
+                guard let owner = readName(b, at: &cursor, end: b.count), cursor + 10 <= b.count else { return nil }
+                let kind = Wire.u16(b, cursor)
+                let start = cursor + 10, end = start + Int(Wire.u16(b, cursor + 8))
+                guard end <= b.count else { return nil }
+                defer { cursor = end }
+                if kind == 41 {
+                    guard section == 2, owner == [0], !seenOPT else { return nil }
+                    seenOPT = true
+                    extendedCode = b[cursor + 4]
+                    continue
+                }
+                if !dnssecOK && unsolicited.contains(kind) && !(section == 0 && (kind == type || type == 255)) {
+                    continue
+                }
+                writeName(owner, to: &out, names: &names)
+                out += b[cursor..<(cursor + 10)]
+                let lengthField = out.count - 2, dataStart = out.count
+                // Types whose RDATA Unbound's wire encoder can compress.
+                let nameCount: Int
+                switch kind {
+                case 2, 3, 4, 5, 7, 8, 9, 12, 15: nameCount = 1
+                case 6, 14: nameCount = 2
+                default: nameCount = 0
+                }
+                var input = start
+                if kind == 15 {
+                    guard input + 2 <= end else { return nil }
+                    out += b[input..<(input + 2)]
+                    input += 2
+                }
+                for _ in 0..<nameCount {
+                    guard let name = readName(b, at: &input, end: end) else { return nil }
+                    writeName(name, to: &out, names: &names)
+                }
+                out += b[input..<end]
+                guard let length = UInt16(exactly: out.count - dataStart) else { return nil }
+                Wire.put16(length, &out, lengthField)
+                count += 1
+            }
+            Wire.put16(count, &out, countOffset)
+        }
+        guard cursor == b.count, hasEDNS || extendedCode == 0 else { return nil }
+        if hasEDNS {
+            guard Wire.u16(out, 10) < UInt16.max else { return nil }
+            appendOPT(to: &out, extendedCode: extendedCode)
+        }
+        return out
+    }
+
+    private func readName(_ b: [UInt8], at cursor: inout Int, end: Int) -> [UInt8]? {
+        var pos = cursor, limit = end, jumped = false
+        var name: [UInt8] = []
+        for _ in 0..<256 {
+            guard pos < limit else { return nil }
+            let size = Int(b[pos])
+            if size == 0 {
+                if !jumped { cursor = pos + 1 }
+                return name + [0]
+            }
+            if size & 0xc0 == 0xc0 {
+                guard pos + 1 < limit else { return nil }
+                let target = Int(Wire.u16(b, pos) & 0x3fff)
+                guard target >= 12, target < pos else { return nil }
+                if !jumped { cursor = pos + 2; jumped = true }
+                limit = pos
+                pos = target
+                continue
+            }
+            guard size <= 63, pos + 1 + size <= limit, name.count + 1 + size < 255 else { return nil }
+            name += b[pos..<(pos + 1 + size)]
+            pos += 1 + size
+        }
+        return nil
+    }
+
+    private func writeName(_ name: [UInt8], to out: inout [UInt8], names: inout [[UInt8]: Int]) {
+        var i = 0
+        while name[i] != 0 {
+            let suffix = Array(name[i...])
+            if let offset = names[suffix] {
+                out += [0xc0 | UInt8(offset >> 8), UInt8(offset & 255)]
+                return
+            }
+            if out.count < 0x4000 { names[suffix] = out.count }
+            let end = i + 1 + Int(name[i])
+            out += name[i..<end]
+            i = end
+        }
+        out.append(0)
     }
 }
