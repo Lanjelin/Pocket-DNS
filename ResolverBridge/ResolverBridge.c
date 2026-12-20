@@ -92,3 +92,4 @@ void pr_destroy(pr_resolver *r) {
 }
 const char *pr_version(void) { return ub_version(); }
 int pr_capacity(void) { return LIMIT; }
+int pr_fd(pr_resolver *r) { return ub_fd(r->ctx); }

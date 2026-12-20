@@ -109,6 +109,11 @@ per context. Further lookups wait in a queue of up to 512, oldest first; a
 queued lookup older than 10 seconds fails instead of taking a slot. Only a full
 queue fails a lookup immediately.
 
+Nothing polls while idle. The resolver wakes on libunbound's result descriptor
+(`ub_fd`) and ticks once a second only while lookups are in flight, to enforce
+the 15-second deadline. lwIP's timers run every 250 ms only while a TCP
+connection (including TIME-WAIT) exists, and every 30 seconds otherwise.
+
 ## Physical-device resolver test (no VPN)
 Tap **Test recursion and DNSSEC**, keeping the app open. A Debug build also
 supports `--resolver-smoke`, which runs these three fixed test names on launch

@@ -4,6 +4,7 @@
 #include "lwip/netif.h"
 #include "lwip/ip.h"
 #include "lwip/timeouts.h"
+#include "lwip/priv/tcp_priv.h"
 #include <time.h>
 #include <string.h>
 #define CLIENTS 16
@@ -116,4 +117,6 @@ void pt_answer(uint64_t token,const uint8_t *b,size_t n) {
     }}
 }
 void pt_tick(void) { if(initialized) sys_check_timeouts(); }
+/* Connections, including closing and TIME-WAIT ones, need lwIP's 250 ms timers. */
+int pt_busy(void) { return active && (tcp_active_pcbs || tcp_tw_pcbs); }
 void pt_stop(void) { if(!active) return; for(int i=0;i<CLIENTS;i++) if(clients[i].pcb) abort_client(&clients[i]); tcp_close(listener);listener=NULL;active=0;context=NULL; }

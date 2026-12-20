@@ -77,6 +77,14 @@ struct LifecycleTest {
         let failed=burstResults.snapshot().filter { $0.error != 0 }
         precondition(failed.isEmpty, "Burst lookups failed: \(failed.map(\.error))")
         precondition(status(burst)["queuedQueries"] as? Int == 0 && status(burst)["pendingQueries"] as? Int == 0)
+        // Cached answers arrive through the result-pipe wakeup, not the 1 s deadline tick.
+        for _ in 0..<5 {
+            let cached=DispatchSemaphore(value:0), began=Date()
+            burst.resolve("example.com.",type:1) { precondition($0.error==0); cached.signal() }
+            wait(cached)
+            let elapsed=Date().timeIntervalSince(began)
+            precondition(elapsed < 0.25, "Cached lookup took \(elapsed) s; result wakeup not firing")
+        }
         stop(burst)
         print("Resolver burst: \(burstCount) concurrent lookups queued past the in-flight cap PASS")
         // Real NWPathMonitor + direct IPv6 probe: no signing or VPN activation.

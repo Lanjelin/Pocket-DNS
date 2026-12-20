@@ -7,5 +7,6 @@ typedef void (*pt_query)(void *, uint64_t, const uint8_t *, size_t);
 int pt_start(void *, pt_output, pt_query);
 void pt_input(const uint8_t *, size_t);
 void pt_tick(void);
+int pt_busy(void);
 void pt_answer(uint64_t, const uint8_t *, size_t);
 void pt_stop(void);

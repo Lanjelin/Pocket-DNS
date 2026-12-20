@@ -7,6 +7,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var resolver: Resolver?
     private var running = false
     private var tcpTimer: DispatchSourceTimer?
+    private var tcpTimerFast = false
     private var tcpAccepted: UInt64 = 0
     private var generation: UInt64 = 0
     private var accepted: UInt64 = 0
@@ -139,13 +140,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     return
                 }
                 let timer = DispatchSource.makeTimerSource(queue: self.state)
-                timer.schedule(deadline: .now(), repeating: .milliseconds(250))
-                timer.setEventHandler { pt_tick() }; self.tcpTimer = timer; timer.resume()
+                // stopTunnel cancels the timer, releasing this handler and its reference.
+                timer.setEventHandler { pt_tick(); self.scheduleTCPTimer() }
+                self.tcpTimer = timer; self.tcpTimerFast = true; self.scheduleTCPTimer()
+                timer.resume()
                 StabilityLog.record(.started)
                 self.readPackets(generation: self.generation)
                 completionHandler(nil)
             }
         }
+    }
+
+    /// lwIP needs its 250 ms timers only while a TCP connection exists. When
+    /// idle, tick every 30 s so its clock never falls far behind.
+    private func scheduleTCPTimer() {
+        guard let timer = tcpTimer else { return }
+        let busy = pt_busy() != 0
+        guard busy != tcpTimerFast else { return }
+        tcpTimerFast = busy
+        if busy { timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250), leeway: .milliseconds(50)) }
+        else { timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30), leeway: .seconds(5)) }
     }
 
     private func readPackets(generation: UInt64) {
@@ -157,6 +171,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     let b = [UInt8](data)
                     if (b.count >= 20 && b[0] >> 4 == 4 && b[9] == 6) || (b.count >= 40 && b[0] >> 4 == 6 && b[6] == 6) {
                         data.withUnsafeBytes { raw in pt_input(raw.bindMemory(to: UInt8.self).baseAddress, data.count) }
+                        self.scheduleTCPTimer()
                         continue
                     }
                     guard let packet = UDPPacket(data) else {
@@ -235,7 +250,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.trace = nil
             self.running = false; self.generation &+= 1
             StabilityLog.record(.stopped, stopReason: reason.rawValue)
-            self.tcpTimer?.cancel(); self.tcpTimer = nil; pt_stop()
+            self.tcpTimer?.cancel(); self.tcpTimer = nil; self.tcpTimerFast = false; pt_stop()
             let engine = self.resolver; self.resolver = nil
             if let engine { engine.stop(completion: completionHandler) } else { completionHandler() }
         }

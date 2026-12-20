@@ -11,6 +11,8 @@ void pr_destroy(pr_resolver *);
 const char *pr_version(void);
 /* Maximum in-flight lookups per resolver; pr_submit returns -100 beyond it. */
 int pr_capacity(void);
+/* Readable when results are ready; call pr_poll then. Closed by pr_destroy. */
+int pr_fd(pr_resolver *);
 
 #include "../TCPBridge/TCPBridge.h"
 

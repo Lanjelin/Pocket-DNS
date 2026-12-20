@@ -44,6 +44,7 @@ class Peer:
     def connect(self):
         self.send(2);r=self.drain();assert any(f&18==18 for f,d in r),r;self.send();self.drain()
 assert lib.pt_start(None,emit,query)==0
+assert lib.pt_busy()==0, 'idle stack must not need fast timers'
 for v6 in [False,True]:
     p=Peer(v6);p.connect()
     payload=b'0123456789abcdef';frame=S.pack('!H',len(payload))+payload
@@ -85,5 +86,6 @@ print('lost ACK / retransmission PASS')
 # Pending completion after stop must not access a freed client.
 p=Peer(port=42001);p.connect();p.send(data=b'\0\x03abc');p.drain();token,_=queries.pop();lib.pt_stop();lib.pt_answer(token,b'late',4)
 outputs.clear();assert lib.pt_start(None,emit,query)==0
-p=Peer(port=42002);p.connect();lib.pt_stop()
+p=Peer(port=42002);p.connect();assert lib.pt_busy()==1, 'open connection needs fast timers'
+lib.pt_stop();assert lib.pt_busy()==0
 print('stop, stale completion and restart PASS')

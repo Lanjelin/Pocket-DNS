@@ -13,7 +13,8 @@ final class Resolver: @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.pocketdns.unbound")
     private let discoveryQueue = DispatchQueue(label: "local.pocketdns.nat64")
     private var context: OpaquePointer?
-    private var timer: DispatchSourceTimer?
+    private var readSource: DispatchSourceRead?
+    private var deadlineTimer: DispatchSourceTimer?
     private var monitor: NWPathMonitor?
     private var pathRevision: UInt64 = 0
     private var ipv6Probe: IPv6Probe?
@@ -70,12 +71,7 @@ final class Resolver: @unchecked Sendable {
             context = try makeContext(initialPolicy)
             started = true; usable = true; policy = initialPolicy
             networkDetail = "Awaiting network path; IPv4 bootstrap"
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(50))
-            timer.setEventHandler { [weak self] in
-                if let ctx = self?.context { pr_poll(ctx) }
-            }
-            self.timer = timer; timer.resume()
+            if let context { watch(context) }
             guard monitorNetwork else { return }
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { [weak self] path in self?.pathChanged(path) }
@@ -118,6 +114,43 @@ final class Resolver: @unchecked Sendable {
             throw NSError(domain: "Resolver", code: 2, userInfo: [NSLocalizedDescriptionKey: String(cString: error)])
         }
         return ctx
+    }
+
+    /// Wakes when libunbound has results instead of polling. The descriptor
+    /// is duplicated so it stays open until the cancel handler runs, although
+    /// pr_destroy closes the original.
+    private func watch(_ ctx: OpaquePointer) {
+        unwatch()
+        let fd = dup(pr_fd(ctx))
+        guard fd >= 0 else { updateDeadlineTimer(); return }
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.poll() }
+        source.setCancelHandler { close(fd) }
+        readSource = source
+        source.resume()
+    }
+
+    private func unwatch() {
+        readSource?.cancel(); readSource = nil
+    }
+
+    private func poll() {
+        if let ctx = context { pr_poll(ctx) }
+        updateDeadlineTimer()
+    }
+
+    /// pr_poll also cancels lookups past their 15 s deadline. Tick once a
+    /// second only while lookups are in flight; idle, nothing wakes up. If
+    /// no read source could be created, poll every 50 ms instead.
+    private func updateDeadlineTimer() {
+        let interval: DispatchTimeInterval = readSource == nil ? .milliseconds(50) : .seconds(1)
+        if requests.isEmpty || context == nil { deadlineTimer?.cancel(); deadlineTimer = nil; return }
+        guard deadlineTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(readSource == nil ? 10 : 250))
+        timer.setEventHandler { [weak self] in self?.poll() }
+        deadlineTimer = timer
+        timer.resume()
     }
 
     private func pathChanged(_ path: NWPath) {
@@ -174,6 +207,7 @@ final class Resolver: @unchecked Sendable {
             usable = false; policy = selected; networkDetail = "No usable network path"
             // No old-socket retries while offline. Outstanding callers receive a
             // bounded explicit error; future queries fail immediately.
+            unwatch()
             replacing = true
             if let ctx = context { pr_destroy(ctx); context = nil }
             replacing = false
@@ -185,6 +219,7 @@ final class Resolver: @unchecked Sendable {
             replacing = true
             if let old = context { pr_destroy(old) }
             context = new; replacing = false
+            watch(new)
             policy = selected; usable = true; networkDetail = "Network configuration applied; reachability not guaranteed"
             awaitingUsableReply = trigger
             if recovery { onEvent?(.resolverRebuilt, trigger) }
@@ -200,6 +235,7 @@ final class Resolver: @unchecked Sendable {
             // on the new context, preserving the client's callback and token.
             for token in Array(requests.keys) { submit(token) }
             drainBacklog()
+            updateDeadlineTimer()
         } catch {
             if recovery {
                 // The previous context is still intact. Keep serving with it.
@@ -209,6 +245,7 @@ final class Resolver: @unchecked Sendable {
             onEvent?(.pathConfigurationFailed, trigger)
             usable = false
             networkDetail = "Network configuration failed: \(error.localizedDescription)"
+            unwatch()
             replacing = true
             if let old = context { pr_destroy(old); context = nil }
             replacing = false
@@ -233,6 +270,7 @@ final class Resolver: @unchecked Sendable {
             } else {
                 completion(Self.failure(-100))
             }
+            updateDeadlineTimer()
         }
     }
 
@@ -333,7 +371,8 @@ final class Resolver: @unchecked Sendable {
             recoveryPending = false; watchdog = ResolverWatchdog(); awaitingUsableReply = nil
             monitor?.cancel(); monitor = nil
             ipv6Probe?.cancel(); ipv6Probe = nil
-            timer?.cancel(); timer = nil
+            unwatch()
+            deadlineTimer?.cancel(); deadlineTimer = nil
             if let ctx = context { pr_destroy(ctx); context = nil }
             failAll(-103)
             completion()
