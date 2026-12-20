@@ -27,7 +27,9 @@ struct SettingsView: View {
             } footer: { Text("Counts are kept for 48 hours on this iPhone and are not backed up.") }
             Section("About") {
                 LabeledContent("Version", value: versionLabel)
-                Link("Uses Unbound by NLnet Labs", destination: URL(string: "https://nlnetlabs.nl/projects/unbound/")!)
+                // Reported by the linked library, so it always matches the shipped resolver.
+                Link("Uses Unbound \(String(cString: pr_version())) by NLnet Labs",
+                     destination: URL(string: "https://nlnetlabs.nl/projects/unbound/")!)
                 Text("An independent app, not affiliated with NLnet Labs.").foregroundStyle(.secondary)
             }
             Section("Limitations") {
