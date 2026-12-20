@@ -7,6 +7,38 @@ enum FilterStore {
     static var compiled: URL? { container?.appendingPathComponent("filters.prf") }
     static let reloadMessage = "reloadFilters"
     static let recentMessage = "recentQueries"
+    static let statsMessage = "queryStats"
+    static let resetStatsMessage = "resetQueryStats"
+}
+
+/// Hourly counters in the App Group. The tunnel is the only writer while running;
+/// the app reads the file when the tunnel is off and asks the tunnel otherwise.
+enum QueryStatsStore {
+    private static var url: URL? {
+        FilterStore.container?.appendingPathComponent("Stability", isDirectory: true).appendingPathComponent("query-stats.json")
+    }
+
+    static func read() -> QueryStats {
+        guard let url, let data = try? Data(contentsOf: url),
+              let stats = try? JSONDecoder().decode(QueryStats.self, from: data) else { return QueryStats() }
+        return stats
+    }
+
+    static func write(_ stats: QueryStats) {
+        guard let url else { return }
+        do {
+            let directory = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try JSONEncoder().encode(stats).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            // Statistics must not prevent the tunnel from handling DNS.
+        }
+    }
+
+    static func clear() {
+        guard let url else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
 }
 
 struct StabilityEvent: Codable, Identifiable {

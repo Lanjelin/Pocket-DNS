@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Deterministic dependency-free PBX project generation; no global tooling install."""
-import hashlib, json, pathlib, plistlib
+import hashlib, json, os, pathlib, plistlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 objects = {}
 def ident(s): return hashlib.sha1(s.encode()).hexdigest()[:24].upper()
@@ -15,7 +15,7 @@ def configs(key, settings):
         cs.append(obj(key+name,'XCBuildConfiguration',name=name,buildSettings=common))
     return obj(key+'configs','XCConfigurationList',buildConfigurations=cs,defaultConfigurationIsVisible=0,defaultConfigurationName='Debug')
 def phase(key, kind, files, **kwargs): return obj(key,kind,buildActionMask=2147483647,files=files,runOnlyForDeploymentPostprocessing=0,**kwargs)
-shared=['Shared/Resolver.swift','Shared/DNSMessage.swift','Shared/UDPPacket.swift','Shared/EgressPolicy.swift','Shared/IPv6Probe.swift','Shared/VerificationDNS.swift','Shared/FilterEngine.swift','Shared/FilterStore.swift','ResolverBridge/ResolverBridge.c','ResolverBridge/NAT64.c']
+shared=['Shared/Resolver.swift','Shared/DNSMessage.swift','Shared/UDPPacket.swift','Shared/EgressPolicy.swift','Shared/IPv6Probe.swift','Shared/VerificationDNS.swift','Shared/FilterEngine.swift','Shared/FilterStore.swift','Shared/QueryStats.swift','ResolverBridge/ResolverBridge.c','ResolverBridge/NAT64.c']
 lwipRoot='Vendor/lwip-STABLE-2_2_1_RELEASE/src/'
 tcp=['TCPBridge/TCPBridge.c']+[str(x.relative_to(ROOT)) for folder in ['core','core/ipv4','core/ipv6'] for x in sorted((ROOT/lwipRoot/folder).glob('*.c'))]
 paths=shared+tcp+['App/Filters.swift','App/Verification.swift','App/PocketDNSApp.swift','PacketTunnel/PacketTunnelProvider.swift']
@@ -40,6 +40,8 @@ common={
  'SWIFT_OBJC_BRIDGING_HEADER':'ResolverBridge/ResolverBridge.h',
  'ENABLE_USER_SCRIPT_SANDBOXING':'YES', 'ENABLE_BITCODE':'NO',
 }
+# The signing team stays out of the repo; set DEVELOPMENT_TEAM locally to keep it when regenerating.
+if os.environ.get('DEVELOPMENT_TEAM'): common['DEVELOPMENT_TEAM']=os.environ['DEVELOPMENT_TEAM']
 extID=ident('target-ext'); appID=ident('target-app'); projectID=ident('project')
 proxy=obj('ext-proxy','PBXContainerItemProxy',containerPortal=projectID,proxyType=1,remoteGlobalIDString=extID,remoteInfo='PacketTunnel')
 dep=obj('ext-dependency','PBXTargetDependency',target=extID,targetProxy=proxy)

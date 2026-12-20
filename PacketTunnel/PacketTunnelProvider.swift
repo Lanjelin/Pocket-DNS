@@ -22,6 +22,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var blocked: UInt64 = 0
     /// Last queries, memory only; never written to disk. Shown when the app asks.
     private var recent: [[String: String]] = []
+    /// Hourly counts only; flushed to the App Group at most once a minute while queries arrive.
+    private var stats = QueryStats()
+    private var statsFlushPending = false
+
+    private func flushStats() {
+        statsFlushPending = false
+        QueryStatsStore.write(stats)
+    }
 
     // State queue only. Keep at most one short-lived trace, scoped to the requested hostname.
     private struct LookupTrace {
@@ -71,13 +79,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func record(_ row: [String: String], question: DNSQuestion, wire: Data,
-                        started: TimeInterval, timedOut: Bool = false, acceptedForDelivery: Bool? = nil) {
+                        started: TimeInterval, timedOut: Bool = false, failed: Bool = false, secure: Bool = false,
+                        acceptedForDelivery: Bool? = nil) {
+        let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1000
+        stats.record(blocked: row["decision"] == "block", failed: failed || timedOut, secure: secure, latencyMs: elapsed)
+        if !statsFlushPending {
+            statsFlushPending = true
+            state.asyncAfter(deadline: .now() + 60) { if self.statsFlushPending { self.flushStats() } }
+        }
         let summary = DNSReplySummary(wire, question: question)
         var entry = row
         entry["outcome"] = row["decision"] == "block" ? "Blocked" : timedOut ? "Timed out" : summary.outcome
         entry["rcode"] = summary.code
         entry["records"] = summary.records.joined(separator: "\n")
-        entry["duration"] = String(format: "%.1f ms", (ProcessInfo.processInfo.systemUptime - started) * 1000)
+        entry["duration"] = String(format: "%.1f ms", elapsed)
         if let acceptedForDelivery { entry["delivery"] = acceptedForDelivery ? "Accepted by tunnel interface" : "Rejected by tunnel interface" }
         if let active = trace, entry.removeValue(forKey: "traceID") == active.id.uuidString,
            let sequence = entry.removeValue(forKey: "traceSequence") {
@@ -98,7 +113,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 StabilityLog.record(kind, trigger: trigger)
             }
         }
-        state.sync { loadFilter() }
+        state.sync { loadFilter(); stats = QueryStatsStore.read() }
         do { try engine.start() } catch {
             state.sync { StabilityLog.record(.startFailed) }
             completionHandler(error); return
@@ -202,7 +217,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             if answer.error != 0 || answer.bogus { self.failures &+= 1 }
                             let dns = query.response(answer.wire, secure: answer.secure, bogus: answer.bogus, failed: answer.error != 0)
                             let accepted = self.packetFlow.writePackets([packet.reply(dns)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
-                            self.record(entry, question: query, wire: dns, started: started, timedOut: answer.error == -102, acceptedForDelivery: accepted)
+                            self.record(entry, question: query, wire: dns, started: started, timedOut: answer.error == -102,
+                                        failed: answer.error != 0 || answer.bogus, secure: answer.secure, acceptedForDelivery: accepted)
                         }
                     }
                 }
@@ -240,7 +256,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 if answer.error != 0 || answer.bogus { self.failures &+= 1 }
                 let wire = question.response(answer.wire, secure: answer.secure, bogus: answer.bogus, failed: answer.error != 0, tcp: true)
                 wire.withUnsafeBytes { pt_answer(token, $0.bindMemory(to: UInt8.self).baseAddress, wire.count) }
-                self.record(entry, question: question, wire: wire, started: started, timedOut: answer.error == -102)
+                self.record(entry, question: question, wire: wire, started: started, timedOut: answer.error == -102,
+                            failed: answer.error != 0 || answer.bogus, secure: answer.secure)
             }
         }
     }
@@ -250,6 +267,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.trace = nil
             self.running = false; self.generation &+= 1
             StabilityLog.record(.stopped, stopReason: reason.rawValue)
+            self.flushStats()
             self.tcpTimer?.cancel(); self.tcpTimer = nil; self.tcpTimerFast = false; pt_stop()
             let engine = self.resolver; self.resolver = nil
             if let engine { engine.stop(completion: completionHandler) } else { completionHandler() }
@@ -282,6 +300,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             if command == FilterStore.recentMessage {
                 completionHandler?(try? JSONSerialization.data(withJSONObject: self.recent.sorted { ($0["timestamp"] ?? "") > ($1["timestamp"] ?? "") }, options: []))
+                return
+            }
+            if command == FilterStore.statsMessage {
+                if self.statsFlushPending { self.flushStats() }
+                completionHandler?(try? JSONEncoder().encode(self.stats))
+                return
+            }
+            if command == FilterStore.resetStatsMessage {
+                self.stats = QueryStats()
+                self.statsFlushPending = false
+                QueryStatsStore.clear()
+                completionHandler?(Data("ok".utf8))
                 return
             }
             if command == FilterStore.reloadMessage { self.loadFilter() }
