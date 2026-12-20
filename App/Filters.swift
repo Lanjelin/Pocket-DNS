@@ -26,7 +26,27 @@ struct FilterSettings: Codable {
 }
 
 struct RecentQuery: Identifiable, Hashable {
-    let id = UUID(); let name: String, type: String, decision: String, list: String?
+    let id = UUID()
+    let name: String, type: String, decision: String, list: String?
+    let timestamp: Date?, outcome: String, rcode: String?, records: String?, duration: String?, transport: String?, delivery: String?
+
+    var typeLabel: String { ["1": "A", "28": "AAAA", "5": "CNAME", "15": "MX", "16": "TXT", "65": "HTTPS"][type] ?? "TYPE" + type }
+    var filterLabel: String { decision == "block" ? "Blocked" : decision == "allow" ? "Explicitly allowed" : "Not blocked" }
+    var timeLabel: String { timestamp?.formatted(date: .omitted, time: .standard) ?? "—" }
+
+    init(_ row: [String: String]) {
+        name = row["name"] ?? "?"
+        type = row["type"] ?? "?"
+        decision = row["decision"] ?? "pass"
+        list = row["list"]
+        timestamp = row["timestamp"].flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        outcome = row["outcome"] ?? "Not recorded"
+        rcode = row["rcode"]
+        records = row["records"]
+        duration = row["duration"]
+        transport = row["transport"]
+        delivery = row["delivery"]
+    }
 }
 
 @MainActor
@@ -175,7 +195,7 @@ final class FilterModel: ObservableObject {
               let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else {
             recent = []; status = "Recent queries need the VPN running."; return
         }
-        recent = rows.map { RecentQuery(name: $0["name"] ?? "?", type: $0["type"] ?? "?", decision: $0["decision"] ?? "pass", list: $0["list"]) }
+        recent = rows.map(RecentQuery.init)
     }
 }
 
@@ -296,9 +316,33 @@ struct RecentView: View {
         List {
             if filters.recent.isEmpty { Text("No queries yet. Needs the VPN running; kept in memory only, last 200.").foregroundStyle(.secondary) }
             ForEach(filters.recent) { q in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(q.name).font(.system(.body, design: .monospaced)).foregroundStyle(q.decision == "block" ? .red : q.decision == "allow" ? .green : .primary)
-                    Text("type \(q.type) · \(q.decision)" + (q.list.map { " · \($0)" } ?? "")).font(.caption).foregroundStyle(.secondary)
+                NavigationLink {
+                    Form {
+                        Section("Query") {
+                            Text(q.name).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                            if let date = q.timestamp {
+                                LabeledContent("Timestamp", value: date.formatted(date: .abbreviated, time: .standard))
+                            }
+                            LabeledContent("Record type", value: q.typeLabel)
+                            if let transport = q.transport { LabeledContent("Transport", value: transport) }
+                            LabeledContent("Filter", value: q.filterLabel)
+                            if let list = q.list { LabeledContent("Rule source", value: list) }
+                        }
+                        Section("DNS response") {
+                            LabeledContent("Outcome", value: q.outcome)
+                            if let rcode = q.rcode { LabeledContent("Response code", value: rcode) }
+                            if let duration = q.duration { LabeledContent("Elapsed", value: duration) }
+                            if let delivery = q.delivery { LabeledContent("Reply handoff", value: delivery) }
+                            if let records = q.records, !records.isEmpty {
+                                Text(records).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                            }
+                        }
+                    }.navigationTitle("Query details")
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(q.name).font(.system(.body, design: .monospaced))
+                        Text("\(q.timeLabel) · \(q.typeLabel) · \(q.outcome)").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 .swipeActions(edge: .trailing) { Button("Block") { filters.addRule(name: q.name, allow: false) }.tint(.red) }
                 .swipeActions(edge: .leading) { Button("Allow") { filters.addRule(name: q.name, allow: true) }.tint(.green) }

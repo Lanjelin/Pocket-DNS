@@ -1,4 +1,8 @@
 import SwiftUI
+import UIKit
+import Darwin
+import Network
+import Security
 @preconcurrency import NetworkExtension
 
 @main
@@ -321,25 +325,54 @@ struct ContentView: View {
 }
 
 private struct DebugView: View {
-    @State private var stabilityEvents: [StabilityEvent] = []
+    @State private var stabilityText = ""
+    @State private var copiedLog = false
+    @State private var logRevision = 0
+
+    private var versionLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        return "\(version) (build \(build))"
+    }
     @EnvironmentObject var model: TunnelModel
 
     var body: some View {
         Form {
             Section("Tunnel diagnostics") {
+                LabeledContent("Pocket DNS", value: versionLabel)
                 Button("Refresh counters") { model.refreshDiagnostics() }
                 output(model.diagnostics.isEmpty ? "No counters loaded." : model.diagnostics)
             }
             Section("Stability log") {
-                Text("The last 64 tunnel events are kept on this device. No domains or query contents are saved.")
-                Button("Refresh event log") { stabilityEvents = StabilityLog.read().reversed() }
-                if stabilityEvents.isEmpty { Text("No events available.") }
-                ForEach(stabilityEvents) { event in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(event.label)
-                        Text(event.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                Text("The last \(StabilityLog.capacity) tunnel events are kept on this device. No domains or query contents are saved.")
+                HStack {
+                    Button("Refresh event log", action: refreshLog)
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.setItems(
+                            [["public.utf8-plain-text": "Pocket DNS \(versionLabel)\n\n\(stabilityText)"]],
+                            options: [.localOnly: true]
+                        )
+                        copiedLog = true
+                    } label: {
+                        Label(copiedLog ? "Copied" : "Copy Log",
+                              systemImage: copiedLog ? "checkmark" : "doc.on.doc")
                     }
+                    .disabled(stabilityText.isEmpty)
                 }
+                .buttonStyle(.borderless)
+                ScrollView {
+                    output(stabilityText.isEmpty ? "No events available." : stabilityText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                }
+                .id(logRevision)
+                .frame(height: 220)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel("Stability log entries")
+            }
+            Section("Network tools") {
+                NavigationLink("Lookup & port test") { NetworkDiagnosticView() }
             }
             Section("Verification") {
                 Text("Tests TCP through the active tunnel, then fresh IPv4-only and IPv6-only recursion plus DNSSEC. No VPN is started automatically. May take three minutes; keep the app open and avoid switching networks.")
@@ -363,12 +396,269 @@ private struct DebugView: View {
             }
         }
         .navigationTitle("Debug")
-        .onAppear { stabilityEvents = StabilityLog.read().reversed() }
+        .onAppear(perform: refreshLog)
+    }
+
+    private func refreshLog() {
+        stabilityText = StabilityLog.plainText(StabilityLog.read().reversed())
+        copiedLog = false
+        logRevision &+= 1
     }
 
     private func output(_ text: String) -> some View {
         Text(text)
             .font(.system(.footnote, design: .monospaced))
             .textSelection(.enabled)
+    }
+}
+
+private struct NetworkDiagnosticView: View {
+    @EnvironmentObject private var model: TunnelModel
+    @State private var hostname = "example.com"
+    @State private var portText = "443"
+    @State private var tls = true
+    @State private var running = false
+    @State private var result = ""
+    @State private var phase = ""
+    @State private var copiedTrace = false
+
+    private var host: String { hostname.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validHost: Bool { !host.isEmpty && host.utf8.count <= 253 && !host.contains(where: { $0.isWhitespace || "/:@".contains($0) }) }
+    private var port: UInt16? { UInt16(portText).flatMap { $0 == 0 ? nil : $0 } }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Hostname", text: $hostname)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Port", text: $portText).keyboardType(.numberPad)
+                Toggle("Use TLS", isOn: $tls)
+            } header: { Text("Destination") } footer: {
+                Text("Times the iPhone’s system resolver first, then compares direct A and AAAA queries if Local DNS is on. The port test tries the first IPv4 and IPv6 address returned, separately. Trace hostname connection lets iOS resolve and connect directly, without running the system lookup test first. TLS verifies the hostname; no login or application data is sent.")
+            }
+            .disabled(running)
+            Section {
+                Button("Trace lookup") { run(port: nil, tracing: true) }
+                    .disabled(running || !validHost || !model.tunnelConnected)
+                Button("Trace hostname connection") { run(port: port, tracing: true, native: true) }
+                    .disabled(running || !validHost || port == nil || !model.tunnelConnected)
+                Button("Look up hostname") { run(port: nil) }.disabled(running || !validHost)
+                Button("Look up & test port") { run(port: port) }.disabled(running || !validHost || port == nil)
+            }
+            if running { ProgressView(phase) }
+            if !result.isEmpty {
+                Section("Results") {
+                    Text(result).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": result]], options: [.localOnly: true])
+                        copiedTrace = true
+                    } label: {
+                        Label(copiedTrace ? "Copied" : "Copy results", systemImage: copiedTrace ? "checkmark" : "doc.on.doc")
+                    }
+                    .disabled(running)
+                }
+            }
+        }
+        .navigationTitle("Lookup & port test")
+    }
+
+    private func run(port: UInt16?, tracing: Bool = false, native: Bool = false) {
+        let host = host, useTLS = tls
+        let tunnelActive = model.tunnelConnected
+        let started = Date()
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        copiedTrace = false
+        result = "Pocket DNS build \(build)\n\(host)\nStarted: \(started.formatted(date: .abbreviated, time: .standard))\nLocal DNS: \(tunnelActive ? "on" : "off")"
+        phase = "Waiting for iOS lookup…"
+        running = true
+        Task {
+            defer { running = false }
+            let traceID = UUID().uuidString
+            var armed = false
+            if tracing {
+                phase = "Starting tunnel trace…"
+                armed = await model.message("lookup-trace-start \(traceID) \(host)") == Data("ready".utf8)
+                guard armed else { result += "\n\nCould not start tunnel trace. Check that Local DNS is active."; return }
+                phase = "Waiting for iOS lookup…"
+            }
+            var lookup: NetworkDiagnostic.Lookup?
+            if native, let port {
+                phase = "Connecting by hostname…"
+                let check = await NetworkDiagnostic.connect(host, host: host, port: port, tls: useTLS, timeoutSeconds: 35)
+                result += "\n\nNative hostname \(useTLS ? "TLS" : "TCP") port \(port) (DNS + connection): \(check)"
+            } else {
+                let lookupStart = DispatchTime.now()
+                let reply = await NetworkDiagnostic.lookup(host)
+                result += "\n\nSystem lookup: \(NetworkDiagnostic.elapsed(since: lookupStart))"
+                if let error = reply.error {
+                    result += " — \(error)"
+                } else {
+                    result += "\nIPv4: \(reply.v4.isEmpty ? "none" : reply.v4.joined(separator: ", "))"
+                    result += "\nIPv6: \(reply.v6.isEmpty ? "none" : reply.v6.joined(separator: ", "))"
+                }
+                lookup = reply
+            }
+            if armed {
+                phase = "Collecting tunnel trace…"
+                let data = await model.message("lookup-trace-stop \(traceID)")
+                let trace = data.map { String(decoding: $0, as: UTF8.self) } ?? "Trace unavailable (tunnel disconnected or trace expired)."
+                result += "\n\nTunnel trace (offsets from capture start)\n" + trace
+            }
+            phase = "Checking DNS replies and connections…"
+            let canProbe = tunnelActive && model.tunnelConnected
+            async let direct = NetworkDiagnostic.directComparison(host, active: canProbe, after: native ? "hostname connection" : "system lookup")
+            if let port, let reply = lookup, reply.error == nil {
+                async let v4 = NetworkDiagnostic.connect(reply.v4.first, host: host, port: port, tls: useTLS)
+                async let v6 = NetworkDiagnostic.connect(reply.v6.first, host: host, port: port, tls: useTLS)
+                let checks = await (v4, v6)
+                result += "\n\n\(useTLS ? "TLS" : "TCP") port \(port)\nIPv4: \(checks.0)\nIPv6: \(checks.1)"
+            }
+            let directResult = await direct
+            result += "\n\n" + directResult
+        }
+    }
+}
+
+private enum NetworkDiagnostic {
+    struct Lookup: Sendable {
+        var v4: [String] = [], v6: [String] = []
+        var error: String?
+    }
+
+    nonisolated static func elapsed(since start: DispatchTime) -> String {
+        "\((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000) ms"
+    }
+
+    nonisolated static func directComparison(_ host: String, active: Bool, after: String) async -> String {
+        guard active else { return "Direct Pocket DNS: skipped (Local DNS off)" }
+        async let a = direct(host, type: 1)
+        async let aaaa = direct(host, type: 28)
+        return await "Direct Pocket DNS (198.18.0.1, after \(after))\nA: \(a)\nAAAA: \(aaaa)"
+    }
+
+    nonisolated private static func direct(_ host: String, type: UInt16) async -> String {
+        let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+        var query: [UInt8] = [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+        Wire.put16(UInt16.random(in: UInt16.min...UInt16.max), &query, 0)
+        for label in name.split(separator: ".", omittingEmptySubsequences: false) {
+            let bytes = Array(label.utf8)
+            guard (1...63).contains(bytes.count), bytes.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+            }) else { return "Use an ASCII DNS hostname" }
+            query.append(UInt8(bytes.count))
+            query.append(contentsOf: bytes)
+        }
+        query += [0, UInt8(type >> 8), UInt8(type & 255), 0, 1]
+        let payload = Data(query)
+        guard let question = DNSQuestion(payload) else { return "Invalid DNS hostname" }
+        return await withCheckedContinuation { continuation in
+            let queue = DispatchQueue(label: "local.pocketdns.debug.dns")
+            let connection = NWConnection(host: "198.18.0.1", port: 53, using: .udp)
+            let start = DispatchTime.now()
+            let finish: (String) -> Void = { message in
+                guard connection.stateUpdateHandler != nil else { return }
+                connection.stateUpdateHandler = nil
+                connection.cancel()
+                continuation.resume(returning: "\(message) (\(elapsed(since: start)))")
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.send(content: payload, completion: .contentProcessed { error in
+                        if let error { finish("Send failed: \(error)"); return }
+                        guard connection.stateUpdateHandler != nil else { return }
+                        connection.receiveMessage { data, _, _, error in
+                            if let error { finish("Receive failed: \(error)"); return }
+                            guard let data, data.count >= question.questionEnd,
+                                  data.prefix(2) == payload.prefix(2), data[2] & 0x80 != 0,
+                                  data[12..<question.questionEnd] == payload[12..<question.questionEnd] else {
+                                finish("Unexpected DNS response"); return
+                            }
+                            guard data[2] & 0x02 == 0 else { finish("Truncated UDP reply"); return }
+                            let reply = DNSReplySummary(data, question: question)
+                            finish(([reply.code, reply.outcome] + reply.records).joined(separator: " · "))
+                        }
+                    })
+                case .failed(let error), .waiting(let error): finish("Unavailable: \(error)")
+                default: break
+                }
+            }
+            queue.asyncAfter(deadline: .now() + 5, execute: DispatchWorkItem { finish("Timed out") })
+            connection.start(queue: queue)
+        }
+    }
+
+    nonisolated static func lookup(_ host: String) async -> Lookup {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var hints = addrinfo()
+                hints.ai_family = AF_UNSPEC
+                hints.ai_socktype = SOCK_STREAM
+                var head: UnsafeMutablePointer<addrinfo>?
+                let status = getaddrinfo(host, nil, &hints, &head)
+                guard status == 0, let head else {
+                    continuation.resume(returning: Lookup(error: "getaddrinfo \(status): \(String(cString: gai_strerror(status)))"))
+                    return
+                }
+                defer { freeaddrinfo(head) }
+                var result = Lookup()
+                var cursor: UnsafeMutablePointer<addrinfo>? = head
+                while let current = cursor {
+                    let entry = current.pointee
+                    cursor = entry.ai_next
+                    guard entry.ai_family == AF_INET || entry.ai_family == AF_INET6, let addr = entry.ai_addr else { continue }
+                    var numeric = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    guard getnameinfo(addr, entry.ai_addrlen, &numeric, socklen_t(numeric.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+                    let value = String(cString: numeric)
+                    if entry.ai_family == AF_INET {
+                        if !result.v4.contains(value) { result.v4.append(value) }
+                    } else if !result.v6.contains(value) { result.v6.append(value) }
+                }
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
+    nonisolated static func connect(_ address: String?, host: String, port: UInt16, tls: Bool, timeoutSeconds: Int = 8) async -> String {
+        guard let address, let endpointPort = NWEndpoint.Port(rawValue: port) else { return "Skipped (no address)" }
+        return await withCheckedContinuation { continuation in
+            let parameters: NWParameters
+            if tls {
+                let options = NWProtocolTLS.Options()
+                let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+                sec_protocol_options_set_tls_server_name(options.securityProtocolOptions, name)
+                parameters = NWParameters(tls: options, tcp: NWProtocolTCP.Options())
+            } else {
+                parameters = .tcp
+            }
+            let queue = DispatchQueue(label: "local.pocketdns.debug.connection")
+            let connection = NWConnection(host: NWEndpoint.Host(address), port: endpointPort, using: parameters)
+            let start = DispatchTime.now()
+            // State callbacks and timeout run on the same serial queue.
+            let timeout = DispatchWorkItem { [weak connection] in
+                guard let connection, connection.stateUpdateHandler != nil else { return }
+                connection.stateUpdateHandler = nil
+                connection.cancel()
+                continuation.resume(returning: "\(address) — timed out after \(timeoutSeconds) s")
+            }
+            connection.stateUpdateHandler = { state in
+                let message: String
+                switch state {
+                case .ready:
+                    let ms = (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
+                    message = "connected (\(ms) ms)"
+                case .failed(let error): message = "failed: \(error) (\(elapsed(since: start)))"
+                case .waiting(let error): message = "not reachable now: \(error) (\(elapsed(since: start)))"
+                default: return
+                }
+                guard connection.stateUpdateHandler != nil else { return }
+                connection.stateUpdateHandler = nil
+                timeout.cancel()
+                connection.cancel()
+                continuation.resume(returning: "\(address) — \(message)")
+            }
+            queue.asyncAfter(deadline: .now() + .seconds(timeoutSeconds), execute: timeout)
+            connection.start(queue: queue)
+        }
     }
 }

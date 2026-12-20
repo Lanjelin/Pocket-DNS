@@ -22,6 +22,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Last queries, memory only; never written to disk. Shown when the app asks.
     private var recent: [[String: String]] = []
 
+    // State queue only. Keep at most one short-lived trace, scoped to the requested hostname.
+    private struct LookupTrace {
+        let id: UUID
+        let host: String
+        let started = ProcessInfo.processInfo.systemUptime
+        var lines: [String] = []
+        var omitted = 0
+        var attempts: [String: Int] = [:]
+
+        mutating func append(_ message: String) {
+            guard lines.count < 120 else { omitted += 1; return }
+            let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            lines.append(String(format: "+%.1f ms ", ms) + message)
+        }
+    }
+    private var trace: LookupTrace?
+
     private func loadFilter() {
         guard let url = FilterStore.compiled else { filter = nil; filterError = "App Group unavailable"; return }
         if !FileManager.default.fileExists(atPath: url.path) { filter = nil; filterError = "No filter compiled"; return }
@@ -29,18 +46,47 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         else { filter = nil; filterError = "Compiled filter rejected; filtering off" }
     }
 
-    /// Returns a synthesized blocked answer, or nil to resolve normally.
-    private func filtered(_ q: DNSQuestion) -> Data? {
+    /// Returns a synthesized block, or nil to resolve normally.
+    private func filtered(_ q: DNSQuestion, transport: String) -> (Data?, [String: String]) {
         let decision = filter?.decide(q.name) ?? .pass
-        var entry = ["name": q.name, "type": String(q.type), "decision": "pass"]
+        var entry = ["name": q.name, "type": String(q.type), "decision": "pass",
+                     "timestamp": String(Date().timeIntervalSince1970), "transport": transport]
+        if let active = trace, q.name.lowercased() == active.host {
+            let key = "\(transport)/\(q.type)"
+            let attempt = (active.attempts[key] ?? 0) + 1
+            let sequence = String(accepted)
+            trace?.attempts[key] = attempt
+            trace?.append("#\(sequence) request \(transport) TYPE\(q.type), occurrence \(attempt)")
+            entry["traceID"] = active.id.uuidString
+            entry["traceSequence"] = sequence
+        }
         switch decision {
         case .block(let list): entry["decision"] = "block"; entry["list"] = list
         case .allow(let list): entry["decision"] = "allow"; entry["list"] = list
         case .pass: break
         }
-        recent.append(entry); if recent.count > 200 { recent.removeFirst(recent.count - 200) }
-        if case .block = decision { blocked &+= 1; return q.blocked() }
-        return nil
+        if case .block = decision { blocked &+= 1; return (q.blocked(), entry) }
+        return (nil, entry)
+    }
+
+    private func record(_ row: [String: String], question: DNSQuestion, wire: Data,
+                        started: TimeInterval, timedOut: Bool = false, acceptedForDelivery: Bool? = nil) {
+        let summary = DNSReplySummary(wire, question: question)
+        var entry = row
+        entry["outcome"] = row["decision"] == "block" ? "Blocked" : timedOut ? "Timed out" : summary.outcome
+        entry["rcode"] = summary.code
+        entry["records"] = summary.records.joined(separator: "\n")
+        entry["duration"] = String(format: "%.1f ms", (ProcessInfo.processInfo.systemUptime - started) * 1000)
+        if let acceptedForDelivery { entry["delivery"] = acceptedForDelivery ? "Accepted by tunnel interface" : "Rejected by tunnel interface" }
+        if let active = trace, entry.removeValue(forKey: "traceID") == active.id.uuidString,
+           let sequence = entry.removeValue(forKey: "traceSequence") {
+            let handoff = entry["delivery"] ?? "submitted to TCP stack"
+            trace?.append("#\(sequence) reply \(entry["outcome"] ?? "?"), \(summary.code), \(handoff)")
+        }
+        entry.removeValue(forKey: "traceID")
+        entry.removeValue(forKey: "traceSequence")
+        recent.append(entry)
+        if recent.count > 200 { recent.removeFirst(recent.count - 200) }
     }
 
     override func startTunnel(options: [String : NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -120,8 +166,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         self.reject("unsupportedOrMalformedUDPDNS"); continue
                     }
                     self.accepted &+= 1
-                    if let answer = self.filtered(query) {
-                        self.packetFlow.writePackets([packet.reply(answer)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
+                    let started = ProcessInfo.processInfo.systemUptime
+                    let (blockedReply, entry) = self.filtered(query, transport: "UDP")
+                    if let answer = blockedReply {
+                        let accepted = self.packetFlow.writePackets([packet.reply(answer)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
+                        self.record(entry, question: query, wire: answer, started: started, acceptedForDelivery: accepted)
                         continue
                     }
                     self.resolver?.resolve(query.name, type: query.type) { answer in
@@ -129,7 +178,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             guard self.running, self.generation == generation else { return }
                             if answer.error != 0 || answer.bogus { self.failures &+= 1 }
                             let dns = query.response(answer.wire, secure: answer.secure, bogus: answer.bogus, failed: answer.error != 0)
-                            self.packetFlow.writePackets([packet.reply(dns)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
+                            let accepted = self.packetFlow.writePackets([packet.reply(dns)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
+                            self.record(entry, question: query, wire: dns, started: started, timedOut: answer.error == -102, acceptedForDelivery: accepted)
                         }
                     }
                 }
@@ -147,7 +197,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         accepted &+= 1; tcpAccepted &+= 1
-        if let answer = filtered(question) {
+        let started = ProcessInfo.processInfo.systemUptime
+        let (blockedReply, entry) = filtered(question, transport: "TCP")
+        if let answer = blockedReply {
+            record(entry, question: question, wire: answer, started: started)
             answer.withUnsafeBytes { pt_answer(token, $0.bindMemory(to: UInt8.self).baseAddress, answer.count) }
             return
         }
@@ -157,12 +210,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 if answer.error != 0 || answer.bogus { self.failures &+= 1 }
                 let wire = question.response(answer.wire, secure: answer.secure, bogus: answer.bogus, failed: answer.error != 0, tcp: true)
                 wire.withUnsafeBytes { pt_answer(token, $0.bindMemory(to: UInt8.self).baseAddress, wire.count) }
+                self.record(entry, question: question, wire: wire, started: started, timedOut: answer.error == -102)
             }
         }
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         state.async {
+            self.trace = nil
             self.running = false; self.generation &+= 1
             StabilityLog.record(.stopped, stopReason: reason.rawValue)
             self.tcpTimer?.cancel(); self.tcpTimer = nil; pt_stop()
@@ -174,8 +229,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         state.async {
             let command = String(decoding: messageData, as: UTF8.self)
+            let parts = command.split(separator: " ", maxSplits: 2)
+            if parts.first == "lookup-trace-start" || parts.first == "lookup-trace-stop" {
+                guard self.running, parts.count >= 2, let id = UUID(uuidString: String(parts[1])) else {
+                    completionHandler?(nil); return
+                }
+                if parts[0] == "lookup-trace-start", parts.count == 3, parts[2].utf8.count <= 253 {
+                    let host = parts[2].lowercased()
+                    self.trace = LookupTrace(id: id, host: host.hasSuffix(".") ? host : host + ".")
+                    self.state.asyncAfter(deadline: .now() + 120) {
+                        if self.trace?.id == id { self.trace = nil }
+                    }
+                    completionHandler?(Data("ready".utf8))
+                } else if parts[0] == "lookup-trace-stop", let trace = self.trace, trace.id == id {
+                    self.trace = nil
+                    var lines = trace.lines
+                    if lines.isEmpty { lines.append("No matching DNS requests reached the tunnel.") }
+                    if trace.omitted > 0 { lines.append("\(trace.omitted) additional events omitted.") }
+                    completionHandler?(Data(lines.joined(separator: "\n").utf8))
+                } else { completionHandler?(nil) }
+                return
+            }
             if command == FilterStore.recentMessage {
-                completionHandler?(try? JSONSerialization.data(withJSONObject: Array(self.recent.reversed()), options: []))
+                completionHandler?(try? JSONSerialization.data(withJSONObject: self.recent.sorted { ($0["timestamp"] ?? "") > ($1["timestamp"] ?? "") }, options: []))
                 return
             }
             if command == FilterStore.reloadMessage { self.loadFilter() }

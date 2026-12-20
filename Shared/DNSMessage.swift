@@ -201,3 +201,82 @@ struct DNSQuestion {
         out.append(0)
     }
 }
+
+/// Bounded summary of the answer section of the actual outgoing DNS message.
+struct DNSReplySummary {
+    let code: String
+    let outcome: String
+    let records: [String]
+
+    init(_ data: Data, question: DNSQuestion) {
+        let b = [UInt8](data)
+        guard b.count >= question.questionEnd else {
+            code = "—"; outcome = "Malformed reply"; records = []; return
+        }
+        let rcode = Int(b[3] & 15)
+        code = [0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"][rcode] ?? "RCODE \(rcode)"
+        let count = Int(Wire.u16(b, 6))
+        var offset = question.questionEnd
+        var items: [String] = []
+        var matching = 0
+        for _ in 0..<count {
+            guard Self.name(b, &offset) != nil, offset + 10 <= b.count else { break }
+            let kind = Wire.u16(b, offset)
+            let length = Int(Wire.u16(b, offset + 8))
+            offset += 10
+            let end = offset + length
+            guard end <= b.count else { break }
+            if kind == question.type { matching += 1 }
+            if items.count < 16 {
+                switch (kind, length) {
+                case (1, 4):
+                    items.append("A " + b[offset..<end].map { String($0) }.joined(separator: "."))
+                case (28, 16):
+                    let groups = stride(from: offset, to: end, by: 2).map { String(Wire.u16(b, $0), radix: 16) }
+                    items.append("AAAA " + groups.joined(separator: ":"))
+                case (5, _):
+                    var cursor = offset
+                    if let target = Self.name(b, &cursor), cursor == end { items.append("CNAME " + target) }
+                default: break
+                }
+            }
+            offset = end
+        }
+        records = items
+        outcome = b[2] & 2 != 0 ? "Truncated" : rcode != 0 ? code : matching == 0 ? "No records" : "Answered"
+    }
+
+    private static func name(_ b: [UInt8], _ offset: inout Int) -> String? {
+        var cursor = offset
+        var jumped = false
+        var labels: [String] = []
+        var length = 0
+        for _ in 0..<128 {
+            guard cursor < b.count else { return nil }
+            let n = Int(b[cursor])
+            if n == 0 {
+                if !jumped { offset = cursor + 1 }
+                return labels.joined(separator: ".") + "."
+            }
+            if n & 0xc0 == 0xc0 {
+                guard cursor + 1 < b.count else { return nil }
+                let target = Int(Wire.u16(b, cursor) & 0x3fff)
+                guard target < cursor else { return nil }
+                if !jumped { offset = cursor + 2 }
+                jumped = true
+                cursor = target
+                continue
+            }
+            length += n + 1
+            guard n <= 63, length < 255, cursor + 1 + n <= b.count else { return nil }
+            labels.append(b[(cursor + 1)..<(cursor + 1 + n)].map {
+                if (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 {
+                    return String(UnicodeScalar($0))
+                }
+                return String(format: "\\%03d", $0)
+            }.joined())
+            cursor += 1 + n
+        }
+        return nil
+    }
+}
