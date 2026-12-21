@@ -124,8 +124,7 @@ traffic is routed. Saved Wi-Fi and cellular DNS settings are not changed.
   after 15 s including queue time and network changes.
 - Nothing polls while idle: the resolver wakes on libunbound's result
   descriptor (`ub_fd`) and ticks once a second only while lookups are pending.
-  lwIP timers run every 250 ms only while a TCP connection exists, otherwise
-  every 30 s.
+  lwIP timers run every 250 ms only while connections exist, including\n  TIME-WAIT. The first packet after idle rebases the lwIP clock.
 
 ### Network changes and egress
 `NWPathMonitor` selects how Unbound reaches the internet (debounced 300 ms):

@@ -106,6 +106,8 @@ void pt_input(const uint8_t *b, size_t n) {
     else return;
     if(b[o+2]!=0 || b[o+3]!=53) return;
     struct pbuf *p=pbuf_alloc(PBUF_RAW,(u16_t)n,PBUF_RAM); if(!p) return;
+    /* Rebase lwIP after sleep, without ticking through idle time. */
+    if(!pt_busy()) sys_restart_timeouts();
     pbuf_take(p,b,n); if(interface.input(p,&interface)!=ERR_OK) pbuf_free(p);
 }
 void pt_answer(uint64_t token,const uint8_t *b,size_t n) {

@@ -186,15 +186,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// lwIP needs its 250 ms timers only while a TCP connection exists. When
-    /// idle, tick every 30 s so its clock never falls far behind.
+    /// Active and TIME-WAIT connections need ticks; idle listeners do not.
     private func scheduleTCPTimer() {
         guard let timer = tcpTimer else { return }
         let busy = pt_busy() != 0
         guard busy != tcpTimerFast else { return }
         tcpTimerFast = busy
         if busy { timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250), leeway: .milliseconds(50)) }
-        else { timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30), leeway: .seconds(5)) }
+        else { timer.schedule(deadline: .distantFuture) }
     }
 
     private func readPackets(generation: UInt64) {
