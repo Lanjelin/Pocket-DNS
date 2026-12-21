@@ -165,7 +165,10 @@ final class FilterSet: @unchecked Sendable {
 
     private let data: Data
     private let tables: [Table]
+    // Index complete literal labels after the last star. Preserve compiler
+    // order across suffixes so attribution is identical to a linear scan.
     private let wildcards: [[Wildcard]]
+    private let suffixIndex: [[UInt64: [Int]]]
     let lists: [String]
     var entryCount: Int { tables.reduce(0) { $0 + $1.count } + wildcards.reduce(0) { $0 + $1.count } }
 
@@ -203,6 +206,18 @@ final class FilterSet: @unchecked Sendable {
                                           pattern: [UInt8](data[data.startIndex + o ..< data.startIndex + o + n]))); o += n
         }
         guard o == data.count else { return nil }
+        suffixIndex = w.map { rules in
+            var index: [UInt64: [Int]] = [:]
+            for (i, rule) in rules.enumerated() {
+                var key: UInt64 = 0
+                if let star = rule.pattern.lastIndex(of: 42),
+                   let dot = rule.pattern[star...].firstIndex(of: 46) {
+                    key = FilterHash.of(rule.pattern[(dot + 1)...])
+                }
+                index[key, default: []].append(i)
+            }
+            return index
+        }
         self.data = data; tables = t; wildcards = w; lists = names
         // Reject list indices outside the header so lookups cannot trap.
         for table in t where table.count > 0 {
@@ -243,10 +258,20 @@ final class FilterSet: @unchecked Sendable {
             for tier in 0..<4 {
                 var hit = find(tables[tier * 2], full, raw)
                 if hit == nil { for h in suffixes { if let l = find(tables[tier * 2 + 1], h, raw) { hit = l; break } } }
-                if hit == nil {
-                    for w in wildcards[tier] {
-                        let candidates = w.subdomains ? starts : [0]
-                        if candidates.contains(where: { FilterSet.glob(w.pattern, b[$0...]) }) { hit = w.list; break }
+                if hit == nil && !wildcards[tier].isEmpty {
+                    var first = wildcards[tier].count
+                    for key in suffixes + [0] {
+                        guard let indices = suffixIndex[tier][key] else { continue }
+                        for i in indices {
+                            if i >= first { break }
+                            let w = wildcards[tier][i]
+                            let candidates = w.subdomains ? starts : [0]
+                            if candidates.contains(where: { FilterSet.glob(w.pattern, b[$0...]) }) {
+                                first = i
+                                hit = w.list
+                                break
+                            }
+                        }
                     }
                 }
                 if let l = hit { return tier % 2 == 0 ? .allow(list: lists[l]) : .block(list: lists[l]) }
