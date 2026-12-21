@@ -121,7 +121,7 @@ traffic is routed. Saved Wi-Fi and cellular DNS settings are not changed.
   change needs an app update.
 - Up to 128 lookups are in flight per context; up to 512 more wait in a
   queue. A queued lookup older than 10 s fails, and every lookup is cancelled
-  after 15 s.
+  after 15 s including queue time and network changes.
 - Nothing polls while idle: the resolver wakes on libunbound's result
   descriptor (`ub_fd`) and ticks once a second only while lookups are pending.
   lwIP timers run every 250 ms only while a TCP connection exists, otherwise
@@ -132,8 +132,9 @@ traffic is routed. Saved Wi-Fi and cellular DNS settings are not changed.
 
 - IPv4 path: IPv4 recursion.
 - Dual stack: IPv4 first while IPv6 is probed against root servers (1.5 s per
-  endpoint). IPv6 is enabled only after a valid reply. If dual-stack queries
-  time out, the resolver rebuilds as IPv4-only and retries, still validating.
+  endpoint). IPv6 is enabled only after a valid reply. Three timeouts within
+  a minute without a usable reply trigger IPv4-only recovery, subject to
+  the watchdog cooldown. Expired requests are never restarted.
 - IPv6 only: native IPv6, plus NAT64 egress when iOS reveals a NAT64 prefix
   (all six RFC 6052 prefix lengths are checked; the well-known prefix is
   never assumed). NAT64 options are not settable through libunbound's API, so

@@ -19,7 +19,6 @@ final class Resolver: @unchecked Sendable {
     private var pathRevision: UInt64 = 0
     private var ipv6Probe: IPv6Probe?
     private var ipv6Health = "not probed"
-    private var fallbackScheduled = false
     private var watchdog = ResolverWatchdog()
     private var recoveryPending = false
     private var awaitingUsableReply: StabilityEvent.Trigger?
@@ -39,7 +38,8 @@ final class Resolver: @unchecked Sendable {
         let name: String
         let type: UInt16
         let completion: (ResolverAnswer) -> Void
-        let accepted = ProcessInfo.processInfo.systemUptime
+        let accepted: TimeInterval
+        var remaining: TimeInterval { 15 - (ProcessInfo.processInfo.systemUptime - accepted) }
     }
     /// Submitted to the current libunbound context; never more than `capacity`.
     private var requests: [UInt64: Request] = [:]
@@ -90,7 +90,7 @@ final class Resolver: @unchecked Sendable {
         queue.async { [self] in
             for _ in 0..<3 {
                 nextToken &+= 1
-                requests[nextToken] = Request(name: "example.com.", type: 1, completion: { _ in })
+                requests[nextToken] = Request(name: "example.com.", type: 1, completion: { _ in }, accepted: ProcessInfo.processInfo.systemUptime)
                 deliver(nextToken, Self.failure(-102))
             }
         }
@@ -135,6 +135,9 @@ final class Resolver: @unchecked Sendable {
     }
 
     private func poll() {
+        while let first = backlog.first, ProcessInfo.processInfo.systemUptime - first.request.accepted >= Self.backlogExpiry {
+            backlog.removeFirst().request.completion(Self.failure(-102))
+        }
         if let ctx = context { pr_poll(ctx) }
         updateDeadlineTimer()
     }
@@ -158,7 +161,6 @@ final class Resolver: @unchecked Sendable {
         pathRevision &+= 1
         let revision = pathRevision
         ipv6Probe?.cancel(); ipv6Probe = nil
-        fallbackScheduled = false
         recoveryPending = false
         watchdog.resetEvidence()
         let selected = EgressPolicy.select(satisfied: path.status == .satisfied, ipv4: path.supportsIPv4, ipv6: path.supportsIPv6)
@@ -257,11 +259,12 @@ final class Resolver: @unchecked Sendable {
         ResolverAnswer(wire: Data(), secure: false, bogus: false, error: code)
     }
     func resolve(_ name: String, type: UInt16, completion: @escaping (ResolverAnswer) -> Void) {
+        let accepted = ProcessInfo.processInfo.systemUptime
         queue.async { [self] in
             guard started, usable, context != nil else { completion(Self.failure(-104)); return }
             nextToken &+= 1
             let token = nextToken
-            let request = Request(name: name, type: type, completion: completion)
+            let request = Request(name: name, type: type, completion: completion, accepted: accepted)
             if requests.count < Self.capacity {
                 requests[token] = request
                 submit(token)
@@ -280,7 +283,7 @@ final class Resolver: @unchecked Sendable {
         while requests.count < Self.capacity, usable, context != nil, !backlog.isEmpty {
             let (token, request) = backlog.removeFirst()
             if ProcessInfo.processInfo.systemUptime - request.accepted > Self.backlogExpiry {
-                request.completion(Self.failure(-106))
+                request.completion(Self.failure(-102))
                 continue
             }
             requests[token] = request
@@ -297,35 +300,20 @@ final class Resolver: @unchecked Sendable {
 
     private func submit(_ token: UInt64) {
         guard let ctx = context, let request = requests[token] else { return }
-        let error = pr_submit(ctx, request.name, Int32(request.type), token, Unmanaged.passUnretained(self).toOpaque()) { user, token, error, wire, length, secure, bogus in
+        let error = pr_submit_budget(ctx, request.name, Int32(request.type), token, Unmanaged.passUnretained(self).toOpaque(), { user, token, error, wire, length, secure, bogus in
             guard let user else { return }
             let owner = Unmanaged<Resolver>.fromOpaque(user).takeUnretainedValue()
             guard !owner.replacing else { return }
             let data = wire.map { Data(bytes: $0, count: length) } ?? Data()
             owner.deliver(token, ResolverAnswer(wire: data, secure: secure != 0, bogus: bogus != 0, error: error))
-        }
+        }, request.remaining)
         if error != 0 { requests.removeValue(forKey: token)?.completion(Self.failure(error)) }
     }
 
     private func deliver(_ token: UInt64, _ answer: ResolverAnswer) {
-        if answer.error == -102 && policy == .dualStack {
-            // A root probe is only a sample. If later recursive IPv6 work stalls,
-            // retry on validated IPv4 transport, never a public DNS forwarder.
-            // Do NOT delete ub_ctx from inside its ub_process callback.
-            if !fallbackScheduled {
-                fallbackScheduled = true
-                let revision = pathRevision
-                queue.async { [weak self] in
-                    guard let self, self.started, self.pathRevision == revision else { return }
-                    self.onEvent?(.ipv4Fallback, nil)
-                    self.ipv6Health = "Dual-stack query timed out; retrying with IPv4 only"
-                    self.apply(.ipv4, trigger: .ipv4Fallback)
-                }
-            }
-            return
-        }
         guard let request = requests.removeValue(forKey: token) else { return }
-        if onEvent != nil {
+        let answer = request.remaining <= 0 ? Self.failure(-102) : answer
+        if onEvent != nil || policy == .dualStack {
             if answer.error == -102, !recoveryPending,
                watchdog.recordTimeout(at: ProcessInfo.processInfo.systemUptime) {
                 scheduleRecovery()
@@ -353,7 +341,13 @@ final class Resolver: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self, self.started, self.usable, self.pathRevision == revision else { return }
             self.recoveryPending = false
-            self.apply(self.policy, trigger: .watchdog)
+            if self.policy == .dualStack {
+                self.onEvent?(.ipv4Fallback, nil)
+                self.ipv6Health = "Repeated dual-stack timeouts; using IPv4 only"
+                self.apply(.ipv4, trigger: .ipv4Fallback)
+            } else {
+                self.apply(self.policy, trigger: .watchdog)
+            }
         }
     }
 

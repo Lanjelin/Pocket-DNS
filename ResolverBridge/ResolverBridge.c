@@ -70,10 +70,14 @@ fail:
  snprintf(error,length,"Unbound: %s",ub_strerror(e)); ub_ctx_delete(r->ctx); free(r); return NULL;
 }
 int pr_submit(pr_resolver *r, const char *name, int type, uint64_t token, void *user, pr_callback callback) {
+ return pr_submit_budget(r,name,type,token,user,callback,PR_TIMEOUT_SECONDS);
+}
+int pr_submit_budget(pr_resolver *r, const char *name, int type, uint64_t token, void *user, pr_callback callback, double seconds) {
+ if(seconds<=0) return -102;
  int slot=0; while(slot<LIMIT && r->pending[slot]) slot++;
  if (slot==LIMIT) return -100;
  struct pending *p=calloc(1,sizeof(*p)); if(!p) return -101;
- p->owner=r; p->slot=slot; p->token=token; p->user=user; p->callback=callback; p->deadline=now()+PR_TIMEOUT_SECONDS;
+ p->owner=r; p->slot=slot; p->token=token; p->user=user; p->callback=callback; p->deadline=now()+seconds;
  r->pending[slot]=p;
  int e=ub_resolve_async(r->ctx,name,type,1,p,finish,&p->id);
  if(e) { r->pending[slot]=NULL; free(p); } return e;
