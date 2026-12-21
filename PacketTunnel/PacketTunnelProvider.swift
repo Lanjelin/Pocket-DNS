@@ -84,7 +84,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1000
         let rcode: UInt8? = wire.count >= 4 ? wire[wire.startIndex + 3] & 0x0f : nil
         let outcome = QueryStats.outcome(blocked: row["decision"] == "block", timedOut: timedOut, bogus: bogus,
-                                         error: failed, rcode: rcode)
+                                         error: failed, rcode: rcode,
+                                         truncated: wire.count >= 4 && wire[wire.startIndex + 2] & 2 != 0)
         stats.record(outcome: outcome, secure: secure, latencyMs: elapsed)
         if !statsFlushPending {
             statsFlushPending = true
@@ -306,14 +307,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             if command == FilterStore.statsMessage {
-                if self.statsFlushPending { self.flushStats() }
                 completionHandler?(try? JSONEncoder().encode(self.stats))
                 return
             }
             if command == FilterStore.resetStatsMessage {
+                guard QueryStatsStore.clear() else { completionHandler?(nil); return }
                 self.stats = QueryStats()
                 self.statsFlushPending = false
-                QueryStatsStore.clear()
                 completionHandler?(Data("ok".utf8))
                 return
             }

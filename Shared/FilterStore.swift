@@ -35,9 +35,11 @@ enum QueryStatsStore {
         }
     }
 
-    static func clear() {
-        guard let url else { return }
-        try? FileManager.default.removeItem(at: url)
+    static func clear() -> Bool {
+        guard let url else { return false }
+        do { try FileManager.default.removeItem(at: url); return true }
+        catch CocoaError.fileNoSuchFile { return true }
+        catch { return false }
     }
 }
 

@@ -15,6 +15,7 @@ enum AppLinks {
 struct SettingsView: View {
     @EnvironmentObject var model: TunnelModel
     @AppStorage(AppSettings.showHomeStats) private var showHomeStats = true
+    @State private var resetFailed = false
     @State private var confirmReset = false
 
     private var versionLabel: String {
@@ -59,8 +60,11 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+        .alert("Could not reset statistics", isPresented: $resetFailed) {
+            Button("OK", role: .cancel) {}
+        } message: { Text("Wait for Local DNS to finish connecting or disconnecting, then try again.") }
         .confirmationDialog("Reset statistics?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset", role: .destructive) { Task { await model.resetStats() } }
+            Button("Reset", role: .destructive) { Task { resetFailed = !(await model.resetStats()) } }
         } message: { Text("All query counts are cleared.") }
     }
 }

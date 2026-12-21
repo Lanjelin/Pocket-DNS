@@ -104,18 +104,29 @@ final class TunnelModel: ObservableObject {
         }
     }
     /// Live counters from the tunnel when it runs, otherwise the last saved copy.
+    private var statsRevision = 0
     func refreshStats() async {
+        let revision = statsRevision
         if let data = await message(FilterStore.statsMessage),
            let live = try? JSONDecoder().decode(QueryStats.self, from: data) {
+            guard revision == statsRevision else { return }
             stats = live
         } else {
+            guard revision == statsRevision else { return }
             stats = QueryStatsStore.read()
         }
     }
-    func resetStats() async {
-        _ = await message(FilterStore.resetStatsMessage)
-        QueryStatsStore.clear()
+    func resetStats() async -> Bool {
+        switch manager?.connection.status {
+        case .connected:
+            guard await message(FilterStore.resetStatsMessage) == Data("ok".utf8) else { return false }
+        case .disconnected, .invalid, nil:
+            guard QueryStatsStore.clear() else { return false }
+        default: return false
+        }
+        statsRevision += 1
         stats = QueryStats()
+        return true
     }
     func refreshDiagnostics() {
         guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else {
@@ -352,6 +363,7 @@ private struct DebugView: View {
                 LabeledContent("Queries", value: day.queries.formatted())
                 LabeledContent("Blocked", value: day.blocked.formatted())
                 LabeledContent("Answered", value: day.answered.formatted())
+                LabeledContent("Truncated", value: day.truncated.formatted())
                 LabeledContent("Timed out", value: day.timedOut.formatted())
                 LabeledContent("Server failures", value: day.otherFailures.formatted())
                 LabeledContent("DNSSEC rejected", value: day.bogus.formatted())
