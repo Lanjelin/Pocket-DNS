@@ -23,7 +23,9 @@ values before the first build:
 | `group.local.pocketdns` (App Group) | `Scripts/generate-project.py` (entitlements), `Shared/FilterStore.swift` |
 
 The extension ID must start with the app ID. The generator writes both
-`Entitlements.plist` files and the `Info.plist` files.
+`Entitlements.plist` files and the `Info.plist` files. If you publish a fork,
+also point `AppLinks` in `App/Settings.swift` (source, feedback, privacy) at
+your repository.
 
 ## 2. Build the dependencies
 ```sh

@@ -4,6 +4,14 @@ enum AppSettings {
     static let showHomeStats = "showHomeStats"
 }
 
+/// Project links shown in Settings → About. Forks: point these at your own repository.
+enum AppLinks {
+    static let source = URL(string: "https://github.com/Lanjelin/Pocket-DNS")!
+    static let feedback = URL(string: "https://github.com/Lanjelin/Pocket-DNS/issues")!
+    static let privacy = URL(string: "https://github.com/Lanjelin/Pocket-DNS#privacy")!
+    static let unbound = URL(string: "https://nlnetlabs.nl/projects/unbound/")!
+}
+
 struct SettingsView: View {
     @EnvironmentObject var model: TunnelModel
     @AppStorage(AppSettings.showHomeStats) private var showHomeStats = true
@@ -18,31 +26,106 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show statistics", isOn: $showHomeStats)
-            } header: { Text("Home screen") } footer: {
-                Text("Queries, blocked lookups, the share answered without a timeout or error, and average reply time for the last 24 hours. Only hourly counts are stored; no domain names.")
+                Toggle(isOn: $showHomeStats) {
+                    SettingsLabel("Show statistics", systemImage: "chart.bar.xaxis")
+                }
+                Button(role: .destructive) { confirmReset = true } label: {
+                    SettingsLabel("Reset statistics", systemImage: "arrow.counterclockwise", tint: .red)
+                }
+            } header: { Text("Statistics") } footer: {
+                Text("Shown on the home screen for the last 24 hours. Only hourly counts are kept, for 48 hours, on this iPhone; no domain names.")
             }
+
             Section {
-                Button("Reset statistics", role: .destructive) { confirmReset = true }
-            } footer: { Text("Counts are kept for 48 hours on this iPhone and are not backed up.") }
-            Section("About") {
-                LabeledContent("Version", value: versionLabel)
-                // Reported by the linked library, so it always matches the shipped resolver.
-                Link("Uses Unbound \(String(cString: pr_version())) by NLnet Labs",
-                     destination: URL(string: "https://nlnetlabs.nl/projects/unbound/")!)
-                Text("An independent app, not affiliated with NLnet Labs.").foregroundStyle(.secondary)
+                SettingsRow("Version", systemImage: "info.circle") {
+                    Text(versionLabel).foregroundStyle(.secondary)
+                }
+                SettingsLink("Unbound \(String(cString: pr_version())) by NLnet Labs",
+                             systemImage: "server.rack", destination: AppLinks.unbound)
+                NavigationLink { LimitationsView() } label: {
+                    SettingsLabel("Limitations", systemImage: "exclamationmark.triangle")
+                }
+                SettingsLink("Send feedback", systemImage: "exclamationmark.bubble", destination: AppLinks.feedback)
+                SettingsLink("Source code", systemImage: "chevron.left.forwardslash.chevron.right", destination: AppLinks.source)
+                SettingsLink("Privacy", systemImage: "hand.raised", destination: AppLinks.privacy)
+            } header: { Text("About") } footer: {
+                VStack(spacing: 6) {
+                    Text("Made with \(Text(Image(systemName: "heart.fill")).foregroundStyle(.pink)) for the open-source community")
+                    Text("Not affiliated with NLnet Labs.").font(.caption2)
+                }
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .padding(.top, 12)
             }
-            Section("Limitations") {
-                Text("DNSSEC authenticates answers, but recursive DNS traffic is not encrypted. Apps with their own DNS may bypass the local resolver.")
-                Text("IPv6-only NAT64 egress is experimental; DNS64 answer synthesis is not implemented.")
-                Text("Saved Wi-Fi and cellular DNS settings are not overwritten. The active VPN temporarily selects its local DNS destination.")
-            }
-            .font(.footnote)
         }
         .navigationTitle("Settings")
         .confirmationDialog("Reset statistics?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) { Task { await model.resetStats() } }
         } message: { Text("All query counts are cleared.") }
+    }
+}
+
+private struct LimitationsView: View {
+    var body: some View {
+        Form {
+            Section {
+                Text("DNSSEC proves answers are genuine, but DNS lookups are not encrypted. Your network can still see which names are looked up.")
+                Text("Apps with their own encrypted DNS bypass Pocket DNS.")
+                Text("Only one VPN can be active. If iOS stops the tunnel, the phone falls back to the network's normal DNS.")
+                Text("Networks that block DNS to the internet prevent lookups. Turn Pocket DNS off there.")
+                Text("On IPv6-only networks, IPv4-only services may not load: DNS64 is not implemented.")
+                Text("Saved Wi-Fi and cellular DNS settings are not changed.")
+            }
+        }
+        .navigationTitle("Limitations")
+    }
+}
+
+/// Icon + title in the Settings style: grey icon column, primary text.
+private struct SettingsLabel: View {
+    let title: String, systemImage: String, tint: Color?
+    init(_ title: String, systemImage: String, tint: Color? = nil) {
+        self.title = title; self.systemImage = systemImage; self.tint = tint
+    }
+    var body: some View {
+        Label {
+            Text(title).foregroundStyle(tint ?? .primary)
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(tint ?? .secondary)
+        }
+    }
+}
+
+private struct SettingsRow<Trailing: View>: View {
+    let title: String, systemImage: String
+    @ViewBuilder let trailing: () -> Trailing
+    init(_ title: String, systemImage: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title; self.systemImage = systemImage; self.trailing = trailing
+    }
+    var body: some View {
+        HStack {
+            SettingsLabel(title, systemImage: systemImage)
+            Spacer(minLength: 8)
+            trailing()
+        }
+    }
+}
+
+/// External link row with a trailing ↗.
+private struct SettingsLink: View {
+    let title: String, systemImage: String, destination: URL
+    init(_ title: String, systemImage: String, destination: URL) {
+        self.title = title; self.systemImage = systemImage; self.destination = destination
+    }
+    var body: some View {
+        Link(destination: destination) {
+            SettingsRow(title, systemImage: systemImage) {
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityHint("Opens in Safari")
     }
 }
 
