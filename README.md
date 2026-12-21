@@ -1,5 +1,9 @@
 # Pocket DNS
 
+<p align="center">
+  <img src="App/Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="Pocket DNS logo" width="128">
+</p>
+
 Your own DNS resolver, running on your iPhone.
 
 Pocket DNS runs [Unbound](https://nlnetlabs.nl/projects/unbound/) by NLnet
