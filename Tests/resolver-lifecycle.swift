@@ -37,17 +37,29 @@ struct LifecycleTest {
         r.resolve("example.com.",type:28) { migrated.add($0);moved.signal() }
         r.testApply(.ipv4);wait(moved)
         precondition(migrated.snapshot().count==1 && migrated.snapshot()[0].error==0 && !migrated.snapshot()[0].wire.isEmpty)
-        // Simulate a later dual-stack stall after the initial root probe passed.
-        // The same pending query must be retried, with no duplicate callback.
+        // A single stall must finish once without discarding dual-stack state.
         r.testApply(.dualStack)
-        let retried=DispatchSemaphore(value:0), fallback=Results()
-        r.resolve("example.com.",type:1) { fallback.add($0);retried.signal() }
-        r.testTimeoutFirstPending();wait(retried)
-        precondition(fallback.snapshot().count==1 && fallback.snapshot()[0].error==0)
-        precondition(status(r)["egress"] as? String == "IPv4")
+        let timedOut = DispatchSemaphore(value: 0), stalled = Results()
+        r.resolve("example.com.", type: 1) { stalled.add($0); timedOut.signal() }
+        r.testTimeoutFirstPending()
+        wait(timedOut)
+        precondition(stalled.snapshot().map { $0.error } == [-102])
+        precondition(status(r)["egress"] as? String == EgressPolicy.dualStack.description)
         stop(r)
+        precondition(stalled.snapshot().count == 1)
         precondition(results.snapshot().count==1 && migrated.snapshot().count==1)
-        print("Resolver lifecycle: offline, recovery, in-flight AAAA migration, deferred dual-stack fallback, exactly-once callbacks PASS")
+        print("Resolver lifecycle: offline, recovery, in-flight AAAA migration, isolated timeout, exactly-once callbacks PASS")
+        let fallback = DispatchSemaphore(value: 0)
+        let dual = Resolver { kind, _ in
+            if kind == .ipv4Fallback { fallback.signal() }
+        }
+        try dual.testStart(anchorsPath: anchors)
+        dual.testApply(.dualStack)
+        dual.testWatchdogTimeouts()
+        wait(fallback, 5)
+        precondition(status(dual)["egress"] as? String == "IPv4")
+        stop(dual)
+        print("Resolver dual stack: repeated stalls trigger IPv4 fallback PASS")
         let rebuilt = DispatchSemaphore(value: 0)
         let replyLogged = DispatchSemaphore(value: 0)
         let recovering = Resolver { kind, trigger in
