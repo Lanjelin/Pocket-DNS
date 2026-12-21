@@ -53,7 +53,7 @@ struct RecentQuery: Identifiable, Hashable {
 final class FilterModel: ObservableObject {
     static let catalogueURL = URL(string: "https://adguardteam.github.io/HostlistsRegistry/assets/filters.json")!
     static let customName = "Custom rules"
-    static let maxListBytes = 50 << 20
+    nonisolated static let maxListBytes = 50 << 20
 
     @Published var settings = FilterSettings()
     @Published var catalogue: Catalogue?
@@ -63,6 +63,7 @@ final class FilterModel: ObservableObject {
     @Published var recent: [RecentQuery] = []
     weak var tunnel: TunnelModel?
     private var rerun = false
+    private var refreshRequested = false
 
     private var settingsURL: URL? { FilterStore.container?.appendingPathComponent("filter-settings.json") }
     private var catalogueCache: URL? { FilterStore.container?.appendingPathComponent("catalogue.json") }
@@ -70,7 +71,12 @@ final class FilterModel: ObservableObject {
     init() {
         if let url = settingsURL, let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(FilterSettings.self, from: data) { settings = s }
         if let url = catalogueCache, let data = try? Data(contentsOf: url) { catalogue = try? JSONDecoder().decode(Catalogue.self, from: data) }
-        if let url = FilterStore.compiled { entries = FilterSet(contentsOf: url)?.entryCount ?? 0 }
+        if let url = FilterStore.compiled {
+            Task {
+                let count = await Task.detached { FilterSet(contentsOf: url)?.entryCount ?? 0 }.value
+                if !working && entries == 0 { entries = count }
+            }
+        }
         if FilterStore.container == nil { status = "App Group unavailable; filtering cannot be shared with the VPN." }
     }
 
@@ -93,14 +99,14 @@ final class FilterModel: ObservableObject {
         let id = "adguard-\(e.filterId)"
         settings.lists.removeAll { $0.id == id }
         if on { settings.lists.append(FilterListRef(id: id, name: e.name, url: e.downloadUrl)) }
-        save(); Task { await apply(download: on) }
+        save(); Task { await apply(download: false) }
     }
 
     func addURL(name: String, url: String) -> String? {
         guard let u = URL(string: url.trimmingCharacters(in: .whitespaces)), u.scheme == "https", u.host != nil else { return "Use an https:// list URL." }
         let title = name.trimmingCharacters(in: .whitespaces).isEmpty ? (u.host ?? url) : name
         settings.lists.append(FilterListRef(id: "url-\(UUID().uuidString)", name: title, url: u.absoluteString))
-        save(); Task { await apply(download: true) }
+        save(); Task { await apply(download: false) }
         return nil
     }
 
@@ -131,58 +137,79 @@ final class FilterModel: ObservableObject {
         return dir
     }
 
-    private func fetch(_ url: URL) async throws -> Data {
+    private nonisolated func fetch(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.setValue("PocketDNS", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw NSError(domain: "Filters", code: 1, userInfo: [NSLocalizedDescriptionKey: "HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"])
         }
-        guard data.count <= Self.maxListBytes else {
-            throw NSError(domain: "Filters", code: 2, userInfo: [NSLocalizedDescriptionKey: "List larger than 50 MB"])
+        let tooLarge = NSError(domain: "Filters", code: 2, userInfo: [NSLocalizedDescriptionKey: "List larger than 50 MB"])
+        guard response.expectedContentLength <= Self.maxListBytes else { bytes.task.cancel(); throw tooLarge }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < Self.maxListBytes else { bytes.task.cancel(); throw tooLarge }
+            data.append(byte)
         }
         return data
     }
 
     /// Downloads (optionally), compiles and hands the result to the running VPN. Calls made while busy coalesce.
     func apply(download: Bool) async {
+        refreshRequested = refreshRequested || download
         if working { rerun = true; return }
         working = true
         defer { working = false }
         repeat {
             rerun = false
-            await applyOnce(download: download)
+            let refresh = refreshRequested
+            refreshRequested = false
+            await applyOnce(download: refresh)
         } while rerun
     }
 
     private func applyOnce(download: Bool) async {
         guard let compiledURL = FilterStore.compiled, let cache = listCache else { status = "App Group unavailable"; return }
         var errors: [String: String] = [:]
+        var ids: [String] = []
         var sources: [(name: String, text: String)] = []
         if settings.enabled {
-            if !settings.customRules.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { sources.append((Self.customName, settings.customRules)) }
+            if !settings.customRules.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { ids.append("custom"); sources.append((Self.customName, settings.customRules)) }
             for ref in settings.lists {
                 let file = cache.appendingPathComponent(ref.id + ".txt")
                 if download || !FileManager.default.fileExists(atPath: file.path) {
                     status = "Downloading \(ref.name)…"
                     do {
                         guard let url = URL(string: ref.url) else { throw URLError(.badURL) }
-                        try await fetch(url).write(to: file, options: .atomic)
-                    } catch { errors[ref.name] = error.localizedDescription + (FileManager.default.fileExists(atPath: file.path) ? " (using previous copy)" : "") }
+                        let bytes = try await fetch(url)
+                        try await Task.detached { try bytes.write(to: file, options: .atomic) }.value
+                    } catch { errors[ref.id] = error.localizedDescription + (FileManager.default.fileExists(atPath: file.path) ? " (using previous copy)" : "") }
                 }
-                if let data = try? Data(contentsOf: file) {
-                    sources.append((ref.name, String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)))
+                let text = await Task.detached { () -> String? in
+                    guard let data = try? Data(contentsOf: file) else { return nil }
+                    return String(decoding: data, as: UTF8.self)
+                }.value
+                if let text {
+                    ids.append(ref.id)
+                    sources.append((ref.name, text))
                 }
             }
         }
+        guard !rerun else { return }
         status = "Compiling…"
         let input = sources
-        let result = await Task.detached(priority: .userInitiated) { FilterCompiler.compile(input) }.value
-        guard let set = FilterSet(data: result.data) else { status = "Compiled filter failed validation; previous filter kept."; return }
-        do { try result.data.write(to: compiledURL, options: .atomic) } catch { status = "Could not save filter: \(error.localizedDescription)"; return }
-        settings.stats = Dictionary(uniqueKeysWithValues: zip(sources.map(\.name), result.stats))
+        let result = await Task.detached(priority: .userInitiated) {
+            let compiled = FilterCompiler.compile(input)
+            return (compiled, FilterSet(data: compiled.data))
+        }.value
+        guard !rerun else { return }
+        guard let set = result.1 else { status = "Compiled filter failed validation; previous filter kept."; return }
+        do {
+            try await Task.detached { try result.0.data.write(to: compiledURL, options: .atomic) }.value
+        } catch { status = "Could not save filter: \(error.localizedDescription)"; return }
+        settings.stats = Dictionary(zip(ids, result.0.stats), uniquingKeysWith: { _, last in last })
         settings.errors = errors
-        if download { settings.lastUpdated = Date() }
+        if download && settings.enabled && errors.isEmpty { settings.lastUpdated = Date() }
         save()
         entries = set.entryCount
         let reloaded = await tunnel?.message(FilterStore.reloadMessage) != nil
@@ -215,10 +242,10 @@ struct FiltersView: View {
                 ForEach(filters.settings.lists) { ref in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ref.name)
-                        if let s = filters.settings.stats[ref.name] {
+                        if let s = filters.settings.stats[ref.id] {
                             Text("\(s.rules.formatted()) rules" + (s.unsupported > 0 ? " · \(s.unsupported) unsupported skipped" : "")).font(.caption).foregroundStyle(.secondary)
                         }
-                        if let e = filters.settings.errors[ref.name] { Text(e).font(.caption).foregroundStyle(.red) }
+                        if let e = filters.settings.errors[ref.id] { Text(e).font(.caption).foregroundStyle(.red) }
                     }
                     .swipeActions { Button("Remove", role: .destructive) { filters.remove(ref) } }
                 }
