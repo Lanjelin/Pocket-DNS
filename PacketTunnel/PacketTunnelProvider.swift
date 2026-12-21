@@ -21,7 +21,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var filterError = ""
     private var blocked: UInt64 = 0
     /// Last queries, memory only; never written to disk. Shown when the app asks.
-    private var recent: [[String: String]] = []
+    private struct Recent {
+        let row: [String: String]
+        let question: DNSQuestion
+        let wire: Data
+        let elapsed: Double
+        let timedOut: Bool
+
+        func formatted() -> [String: String] {
+            let summary = DNSReplySummary(wire, question: question)
+            var entry = row
+            entry["outcome"] = row["decision"] == "block" ? "Blocked" : timedOut ? "Timed out" : summary.outcome
+            entry["rcode"] = summary.code
+            entry["records"] = summary.records.joined(separator: "\n")
+            entry["duration"] = String(format: "%.1f ms", elapsed)
+            return entry
+        }
+    }
+    private var recent = Array<Recent?>(repeating: nil, count: 200)
+    private var nextRecent = 0
+    private let formatting = DispatchQueue(label: "local.pocketdns.recent", qos: .utility)
     /// Hourly counts only; flushed to the App Group at most once a minute while queries arrive.
     private var stats = QueryStats()
     private var statsFlushPending = false
@@ -91,22 +110,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             statsFlushPending = true
             state.asyncAfter(deadline: .now() + 60) { if self.statsFlushPending { self.flushStats() } }
         }
-        let summary = DNSReplySummary(wire, question: question)
         var entry = row
-        entry["outcome"] = row["decision"] == "block" ? "Blocked" : timedOut ? "Timed out" : summary.outcome
-        entry["rcode"] = summary.code
-        entry["records"] = summary.records.joined(separator: "\n")
-        entry["duration"] = String(format: "%.1f ms", elapsed)
         if let acceptedForDelivery { entry["delivery"] = acceptedForDelivery ? "Accepted by tunnel interface" : "Rejected by tunnel interface" }
         if let active = trace, entry.removeValue(forKey: "traceID") == active.id.uuidString,
            let sequence = entry.removeValue(forKey: "traceSequence") {
+            let summary = DNSReplySummary(wire, question: question)
+            entry["outcome"] = row["decision"] == "block" ? "Blocked" : timedOut ? "Timed out" : summary.outcome
             let handoff = entry["delivery"] ?? "submitted to TCP stack"
             trace?.append("#\(sequence) reply \(entry["outcome"] ?? "?"), \(summary.code), \(handoff)")
         }
         entry.removeValue(forKey: "traceID")
         entry.removeValue(forKey: "traceSequence")
-        recent.append(entry)
-        if recent.count > 200 { recent.removeFirst(recent.count - 200) }
+        recent[nextRecent] = Recent(row: entry, question: question, wire: wire, elapsed: elapsed, timedOut: timedOut)
+        nextRecent = (nextRecent + 1) % recent.count
     }
 
     override func startTunnel(options: [String : NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -269,6 +285,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         state.async {
             self.trace = nil
+            self.recent = Array(repeating: nil, count: 200); self.nextRecent = 0
             self.running = false; self.generation &+= 1
             StabilityLog.record(.stopped, stopReason: reason.rawValue)
             self.flushStats()
@@ -303,7 +320,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             if command == FilterStore.recentMessage {
-                completionHandler?(try? JSONSerialization.data(withJSONObject: self.recent.sorted { ($0["timestamp"] ?? "") > ($1["timestamp"] ?? "") }, options: []))
+                let snapshot = self.recent.compactMap { $0 }
+                self.formatting.async {
+                    let sorted = snapshot.sorted { ($0.row["timestamp"] ?? "") > ($1.row["timestamp"] ?? "") }
+                    completionHandler?(try? JSONSerialization.data(withJSONObject: sorted.map { $0.formatted() }))
+                }
                 return
             }
             if command == FilterStore.statsMessage {
