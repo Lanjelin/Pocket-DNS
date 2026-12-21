@@ -161,8 +161,10 @@ before the resolver cache, so newly blocked names take effect immediately.
 
 ### Data kept on the device
 - Recent queries: last 200, tunnel memory only, gone when the tunnel stops.
-- Statistics: hourly counts for 48 h (queries, blocked, failed, answered,
-  DNSSEC-signed, total reply time). No names.
+- Statistics: hourly counts for 48 h (queries, blocked, answered, timed out,
+  DNSSEC rejected, other failures, DNSSEC-signed, reply-time histogram). No
+  names. "Answered" means NOERROR or NXDOMAIN; SERVFAIL and REFUSED count as
+  failures. The home screen shows the median reply time.
 - Stability log: last 200 events. No names or addresses.
 - Filter settings, downloaded lists and the compiled filter.
 

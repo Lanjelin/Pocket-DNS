@@ -350,12 +350,18 @@ private struct DebugView: View {
                 let day = model.stats.summary()
                 LabeledContent("Queries", value: day.queries.formatted())
                 LabeledContent("Blocked", value: day.blocked.formatted())
-                LabeledContent("Failed (timeout, error or bogus)", value: day.failed.formatted())
+                LabeledContent("Answered", value: day.answered.formatted())
+                LabeledContent("Timed out", value: day.timedOut.formatted())
+                LabeledContent("Server failures", value: day.otherFailures.formatted())
+                LabeledContent("DNSSEC rejected", value: day.bogus.formatted())
+                LabeledContent("Slow (1 s or more)", value: day.slow.formatted())
+                LabeledContent("Median reply", value: day.medianLatencyMs.map(Self.milliseconds) ?? "–")
+                LabeledContent("Average reply", value: day.averageLatencyMs.map(Self.milliseconds) ?? "–")
                 LabeledContent("DNSSEC-signed answers", value: day.secureShare.map {
                     "\(day.secure.formatted()) · \($0.formatted(.percent.precision(.fractionLength(1))))"
                 } ?? "–")
             } header: { Text("Last 24 hours") } footer: {
-                Text("Signed answers were proven genuine with DNSSEC. Many large sites don't sign their domains, so a low share is normal; forged answers for signed domains are rejected and counted as failed.")
+                Text("Answered means a normal reply or \"no such domain\"; reply times cover answered lookups only. Server failures include SERVFAIL and REFUSED. Signed answers were proven genuine with DNSSEC; many large sites don't sign their domains, so a low share is normal.")
             }
             Section("Network tools") {
                 NavigationLink("Lookup & port test") { NetworkDiagnosticView() }
@@ -403,6 +409,11 @@ private struct DebugView: View {
         .navigationTitle("Debug")
         .onAppear(perform: refreshLog)
         .task { await model.refreshStats() }
+    }
+
+    private static func milliseconds(_ ms: Double) -> String {
+        ms >= 1000 ? (ms / 1000).formatted(.number.precision(.fractionLength(2))) + " s"
+                   : ms.formatted(.number.precision(.fractionLength(ms < 10 ? 1 : 0))) + " ms"
     }
 
     private func refreshLog() {

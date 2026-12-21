@@ -105,7 +105,7 @@ struct HomeStatsCard: View {
                          accent: Self.blockedBar)
                 }
                 tile(summary.answeredShare.map { percent($0) } ?? "–", "Answered")
-                tile(summary.averageLatencyMs.map { latency($0) } ?? "–", "Avg reply")
+                tile(summary.typicalLatencyMs.map { latency($0) } ?? "–", "Typical reply")
             }
             bars
         }
@@ -171,7 +171,7 @@ struct HomeStatsCard: View {
         var parts = ["Last 24 hours: \(summary.queries) queries"]
         if showBlocked { parts.append("\(summary.blocked) blocked") }
         if let share = summary.answeredShare { parts.append("\(percent(share)) answered") }
-        if let ms = summary.averageLatencyMs { parts.append("average reply \(latency(ms))") }
+        if let ms = summary.typicalLatencyMs { parts.append("typical reply \(latency(ms))") }
         return parts.joined(separator: ", ")
     }
 }

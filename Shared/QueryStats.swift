@@ -2,55 +2,140 @@ import Foundation
 
 /// Hourly query counters. Counts only: no names, types or addresses are kept.
 struct QueryStats: Codable, Equatable, Sendable {
+    enum Outcome: Equatable, Sendable {
+        case blocked
+        /// NOERROR or NXDOMAIN: the name was resolved, even if it doesn't exist.
+        case answered
+        case timedOut
+        /// DNSSEC validation rejected the answer.
+        case bogus
+        /// SERVFAIL, REFUSED, other response codes or internal errors.
+        case failed
+    }
+
+    /// Upper bounds (ms, exclusive) of the reply-time histogram; the last bin is open-ended.
+    static let latencyBounds: [Double] = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000]
+    static let slowMs = 1000.0
+
     struct Bucket: Codable, Equatable, Sendable {
         /// Hours since 1970 (UTC).
         var hour: Int
         var queries = 0
         var blocked = 0
+        /// All non-blocked queries without a usable answer, including `timedOut` and `bogus`.
         var failed = 0
-        /// Resolved answers (not blocked, not failed); the base for `secure` and latency.
+        /// NOERROR/NXDOMAIN replies; the base for `secure`, `latencyMs` and `latency`.
         var answered = 0
         var secure = 0
         var latencyMs = 0.0
+        var timedOut = 0
+        var bogus = 0
+        /// Answered replies per `latencyBounds` bin.
+        var latency = QueryStats.emptyHistogram
+
+        init(hour: Int) { self.hour = hour }
+
+        /// Files written before 0.4.4 lack the newer fields; read them as zero.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            hour = try c.decode(Int.self, forKey: .hour)
+            queries = try c.decodeIfPresent(Int.self, forKey: .queries) ?? 0
+            blocked = try c.decodeIfPresent(Int.self, forKey: .blocked) ?? 0
+            failed = try c.decodeIfPresent(Int.self, forKey: .failed) ?? 0
+            answered = try c.decodeIfPresent(Int.self, forKey: .answered) ?? 0
+            secure = try c.decodeIfPresent(Int.self, forKey: .secure) ?? 0
+            latencyMs = try c.decodeIfPresent(Double.self, forKey: .latencyMs) ?? 0
+            timedOut = try c.decodeIfPresent(Int.self, forKey: .timedOut) ?? 0
+            bogus = try c.decodeIfPresent(Int.self, forKey: .bogus) ?? 0
+            let bins = try c.decodeIfPresent([Int].self, forKey: .latency) ?? []
+            latency = bins.count == QueryStats.emptyHistogram.count ? bins : QueryStats.emptyHistogram
+        }
     }
 
     struct Summary: Equatable, Sendable {
         var queries = 0, blocked = 0, failed = 0, answered = 0, secure = 0
+        var timedOut = 0, bogus = 0
         var latencyMs = 0.0
+        var latency = QueryStats.emptyHistogram
         /// Oldest first; one entry per hour, zero-filled.
         var hourly: [Bucket] = []
 
+        /// SERVFAIL, REFUSED and internal errors (failures other than timeouts and DNSSEC rejections).
+        var otherFailures: Int { max(0, failed - timedOut - bogus) }
         var blockedShare: Double? { queries > 0 ? Double(blocked) / Double(queries) : nil }
         var secureShare: Double? { answered > 0 ? Double(secure) / Double(answered) : nil }
-        /// Share of non-blocked queries that got an answer (NXDOMAIN counts; timeouts, errors and bogus don't).
+        /// Share of non-blocked queries that got a NOERROR or NXDOMAIN reply.
         var answeredShare: Double? { answered + failed > 0 ? Double(answered) / Double(answered + failed) : nil }
         var averageLatencyMs: Double? { answered > 0 ? latencyMs / Double(answered) : nil }
+
+        /// Answered replies that took at least `slowMs`.
+        var slow: Int {
+            latency.indices.filter { QueryStats.lowerBound(ofBin: $0) >= QueryStats.slowMs }.reduce(0) { $0 + latency[$1] }
+        }
+
+        /// Median reply time, interpolated within its histogram bin. Nil without histogram data.
+        var medianLatencyMs: Double? {
+            let total = latency.reduce(0, +)
+            guard total > 0 else { return nil }
+            let target = Double(total) / 2
+            var before = 0
+            for (i, count) in latency.enumerated() where count > 0 {
+                if Double(before + count) >= target {
+                    let lower = QueryStats.lowerBound(ofBin: i)
+                    guard i < QueryStats.latencyBounds.count else { return lower }
+                    let upper = QueryStats.latencyBounds[i]
+                    return lower + (upper - lower) * (target - Double(before)) / Double(count)
+                }
+                before += count
+            }
+            return nil
+        }
+
+        /// Median when available (new data), otherwise the average.
+        var typicalLatencyMs: Double? { medianLatencyMs ?? averageLatencyMs }
     }
 
     static let retainedHours = 48
+    static var emptyHistogram: [Int] { Array(repeating: 0, count: latencyBounds.count + 1) }
     private(set) var buckets: [Bucket] = []
 
     static func hour(of date: Date) -> Int { Int((date.timeIntervalSince1970 / 3600).rounded(.down)) }
+    static func lowerBound(ofBin index: Int) -> Double { index == 0 ? 0 : latencyBounds[index - 1] }
+    static func bin(forMs ms: Double) -> Int { latencyBounds.firstIndex { ms < $0 } ?? latencyBounds.count }
 
-    mutating func record(at date: Date = Date(), blocked: Bool, failed: Bool, secure: Bool, latencyMs: Double) {
-        let hour = Self.hour(of: date)
-        if buckets.last?.hour != hour {
-            // Clock moved backwards: fold into the newest bucket rather than reorder history.
-            if let last = buckets.last, last.hour > hour { return record(into: buckets.count - 1, blocked, failed, secure, latencyMs) }
-            buckets.append(Bucket(hour: hour))
-            buckets.removeAll { $0.hour <= hour - Self.retainedHours }
-        }
-        record(into: buckets.count - 1, blocked, failed, secure, latencyMs)
+    /// Classifies a finished query. `rcode` is the response code of the reply sent to the client.
+    static func outcome(blocked: Bool, timedOut: Bool, bogus: Bool, error: Bool, rcode: UInt8?) -> Outcome {
+        if blocked { return .blocked }
+        if timedOut { return .timedOut }
+        if bogus { return .bogus }
+        if error { return .failed }
+        return rcode == 0 || rcode == 3 ? .answered : .failed
     }
 
-    private mutating func record(into index: Int, _ blocked: Bool, _ failed: Bool, _ secure: Bool, _ latencyMs: Double) {
-        buckets[index].queries += 1
-        if blocked { buckets[index].blocked += 1 }
-        else if failed { buckets[index].failed += 1 }
-        else {
-            buckets[index].answered += 1
-            if secure { buckets[index].secure += 1 }
-            buckets[index].latencyMs += max(0, latencyMs)
+    mutating func record(at date: Date = Date(), outcome: Outcome, secure: Bool, latencyMs: Double) {
+        let hour = Self.hour(of: date)
+        if let last = buckets.last, last.hour >= hour {
+            // Same hour, or the clock moved backwards: fold into the newest bucket.
+            return add(into: buckets.count - 1, outcome, secure, latencyMs)
+        }
+        buckets.append(Bucket(hour: hour))
+        buckets.removeAll { $0.hour <= hour - Self.retainedHours }
+        add(into: buckets.count - 1, outcome, secure, latencyMs)
+    }
+
+    private mutating func add(into i: Int, _ outcome: Outcome, _ secure: Bool, _ latencyMs: Double) {
+        buckets[i].queries += 1
+        switch outcome {
+        case .blocked: buckets[i].blocked += 1
+        case .timedOut: buckets[i].failed += 1; buckets[i].timedOut += 1
+        case .bogus: buckets[i].failed += 1; buckets[i].bogus += 1
+        case .failed: buckets[i].failed += 1
+        case .answered:
+            let ms = max(0, latencyMs)
+            buckets[i].answered += 1
+            if secure { buckets[i].secure += 1 }
+            buckets[i].latencyMs += ms
+            buckets[i].latency[Self.bin(forMs: ms)] += 1
         }
     }
 
@@ -65,6 +150,8 @@ struct QueryStats: Codable, Equatable, Sendable {
         for b in result.hourly {
             result.queries += b.queries; result.blocked += b.blocked; result.failed += b.failed
             result.answered += b.answered; result.secure += b.secure; result.latencyMs += b.latencyMs
+            result.timedOut += b.timedOut; result.bogus += b.bogus
+            for i in result.latency.indices { result.latency[i] += b.latency[i] }
         }
         return result
     }

@@ -24,7 +24,7 @@ Pi-hole use. No server, account or subscription.
 - **Recent queries.** See the last 200 lookups and block or allow a domain
   with a swipe. Kept in memory only.
 - **At-a-glance statistics** (optional): queries, blocked, answered and
-  average reply time for the last 24 hours.
+  typical reply time for the last 24 hours.
 - **Works across networks.** Wi-Fi, cellular, IPv4, IPv6 and switching
   between them; DNS over UDP and TCP.
 

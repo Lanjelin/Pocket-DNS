@@ -79,10 +79,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func record(_ row: [String: String], question: DNSQuestion, wire: Data,
-                        started: TimeInterval, timedOut: Bool = false, failed: Bool = false, secure: Bool = false,
+                        started: TimeInterval, timedOut: Bool = false, failed: Bool = false, bogus: Bool = false, secure: Bool = false,
                         acceptedForDelivery: Bool? = nil) {
         let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1000
-        stats.record(blocked: row["decision"] == "block", failed: failed || timedOut, secure: secure, latencyMs: elapsed)
+        let rcode: UInt8? = wire.count >= 4 ? wire[wire.startIndex + 3] & 0x0f : nil
+        let outcome = QueryStats.outcome(blocked: row["decision"] == "block", timedOut: timedOut, bogus: bogus,
+                                         error: failed, rcode: rcode)
+        stats.record(outcome: outcome, secure: secure, latencyMs: elapsed)
         if !statsFlushPending {
             statsFlushPending = true
             state.asyncAfter(deadline: .now() + 60) { if self.statsFlushPending { self.flushStats() } }
@@ -218,7 +221,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             let dns = query.response(answer.wire, secure: answer.secure, bogus: answer.bogus, failed: answer.error != 0)
                             let accepted = self.packetFlow.writePackets([packet.reply(dns)], withProtocols: [NSNumber(value: packet.ipv6 ? AF_INET6 : AF_INET)])
                             self.record(entry, question: query, wire: dns, started: started, timedOut: answer.error == -102,
-                                        failed: answer.error != 0 || answer.bogus, secure: answer.secure, acceptedForDelivery: accepted)
+                                        failed: answer.error != 0, bogus: answer.bogus, secure: answer.secure, acceptedForDelivery: accepted)
                         }
                     }
                 }
@@ -257,7 +260,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let wire = question.response(answer.wire, secure: answer.secure, bogus: answer.bogus, failed: answer.error != 0, tcp: true)
                 wire.withUnsafeBytes { pt_answer(token, $0.bindMemory(to: UInt8.self).baseAddress, wire.count) }
                 self.record(entry, question: question, wire: wire, started: started, timedOut: answer.error == -102,
-                            failed: answer.error != 0 || answer.bogus, secure: answer.secure)
+                            failed: answer.error != 0, bogus: answer.bogus, secure: answer.secure)
             }
         }
     }
