@@ -241,6 +241,7 @@ struct ContentView: View {
             }
             .onChange(of: model.status) { if showStats { Task { await model.refreshStats() } } }
             .navigationTitle("Pocket DNS")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
