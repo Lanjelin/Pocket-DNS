@@ -32,13 +32,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let summary = DNSReplySummary(wire, question: question)
             var entry = row
             entry["outcome"] = row["decision"] == "block" ? "Blocked" : timedOut ? "Timed out" : summary.outcome
+            if row["oversized"] != nil && summary.code == "NOERROR" { entry["outcome"] = "Large reply" }
             entry["rcode"] = summary.code
-            entry["records"] = summary.records.joined(separator: "\n")
+            entry["records"] = row["oversized"] != nil ? "Large response: records omitted" : summary.records.joined(separator: "\n")
             entry["duration"] = String(format: "%.1f ms", elapsed)
             return entry
         }
     }
-    private var recent = Array<Recent?>(repeating: nil, count: 200)
+    private var recent = Array<Recent?>(repeating: nil, count: FilterStore.recentLimit)
+    private var recording = false
     private var nextRecent = 0
     private let formatting = DispatchQueue(label: "local.pocketdns.recent", qos: .utility)
     /// Hourly counts only; flushed to the App Group at most once a minute while queries arrive.
@@ -119,9 +121,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let handoff = entry["delivery"] ?? "submitted to TCP stack"
             trace?.append("#\(sequence) reply \(entry["outcome"] ?? "?"), \(summary.code), \(handoff)")
         }
+        guard recording else { return }
+        if [.failed, .timedOut, .bogus].contains(outcome) { entry["failed"] = "1" }
+        if outcome == .answered && elapsed >= QueryStats.slowMs { entry["slow"] = "1" }
         entry.removeValue(forKey: "traceID")
         entry.removeValue(forKey: "traceSequence")
-        recent[nextRecent] = Recent(row: entry, question: question, wire: wire, elapsed: elapsed, timedOut: timedOut)
+        // Retain at most 2 MiB of wire data. Keep the header and question for larger responses.
+        let retained = wire.count > 4096 ? Data(Array(wire.prefix(min(question.questionEnd, 4096)))) : wire
+        if wire.count > 4096 { entry["oversized"] = "1" }
+        recent[nextRecent] = Recent(row: entry, question: question, wire: retained, elapsed: elapsed, timedOut: timedOut)
         nextRecent = (nextRecent + 1) % recent.count
     }
 
@@ -154,6 +162,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     StabilityLog.record(.startFailed)
                     engine.stop(); completionHandler(error); return
                 }
+                self.recording = FilterStore.recording
                 self.resolver = engine; self.running = true; self.generation &+= 1
                 let pointer = Unmanaged.passUnretained(self).toOpaque()
                 guard pt_start(pointer, { ctx, bytes, size, _ in
@@ -284,7 +293,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         state.async {
             self.trace = nil
-            self.recent = Array(repeating: nil, count: 200); self.nextRecent = 0
+            self.recent = Array(repeating: nil, count: FilterStore.recentLimit); self.nextRecent = 0
             self.running = false; self.generation &+= 1
             StabilityLog.record(.stopped, stopReason: reason.rawValue)
             self.flushStats()
@@ -316,6 +325,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     if trace.omitted > 0 { lines.append("\(trace.omitted) additional events omitted.") }
                     completionHandler?(Data(lines.joined(separator: "\n").utf8))
                 } else { completionHandler?(nil) }
+                return
+            }
+            if [FilterStore.enableRecent, FilterStore.disableRecent, FilterStore.clearRecent].contains(command) {
+                if command != FilterStore.clearRecent {
+                    let enabled = command == FilterStore.enableRecent
+                    guard FilterStore.setRecording(enabled) else { completionHandler?(nil); return }
+                    self.recording = enabled
+                }
+                if !self.recording || command == FilterStore.clearRecent {
+                    self.recent = Array(repeating: nil, count: FilterStore.recentLimit)
+                    self.nextRecent = 0
+                }
+                completionHandler?(Data("ok".utf8))
                 return
             }
             if command == FilterStore.recentMessage {

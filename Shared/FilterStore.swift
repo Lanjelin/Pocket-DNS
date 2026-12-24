@@ -6,6 +6,25 @@ enum FilterStore {
     static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) }
     static var compiled: URL? { container?.appendingPathComponent("filters.prf") }
     static let reloadMessage = "reloadFilters"
+    static let recentLimit = 500
+    static let clearRecent = "clearRecent"
+    static let enableRecent = "enableRecent"
+    static let disableRecent = "disableRecent"
+    // Only the preference is shared on disk, never the queries.
+    private static var preference: URL? { container?.appendingPathComponent("record-recent") }
+    static var recording: Bool {
+        guard let url = preference else { return false }
+        do { return try Data(contentsOf: url) == Data([1]) }
+        catch CocoaError.fileReadNoSuchFile { return true }
+        catch { return false }
+    }
+    static func setRecording(_ enabled: Bool) -> Bool {
+        guard let url = preference else { return false }
+        do {
+            try Data([enabled ? 1 : 0]).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch { return false }
+    }
     static let recentMessage = "recentQueries"
     static let statsMessage = "queryStats"
     static let resetStatsMessage = "resetQueryStats"
