@@ -15,6 +15,22 @@ enum AppLinks {
 struct SettingsView: View {
     @EnvironmentObject var model: TunnelModel
     @AppStorage(AppSettings.showHomeStats) private var showHomeStats = true
+    @EnvironmentObject var filters: FilterModel
+    @State private var historyBusy = false
+    @State private var historyFailed = false
+    @State private var confirmClear = false
+
+    private func changeHistory(_ enabled: Bool?) {
+        historyBusy = true
+        Task {
+            let success = await model.changeHistory(enabled)
+            filters.discardRecent()
+            filters.recording = FilterStore.recording
+            historyFailed = !success
+            historyBusy = false
+        }
+    }
+
     @State private var resetFailed = false
     @State private var confirmReset = false
 
@@ -35,6 +51,30 @@ struct SettingsView: View {
                 }
             } header: { Text("Statistics") } footer: {
                 Text("Shown on the home screen for the last 24 hours. Only hourly counts are kept, for 48 hours, on this iPhone; no domain names.")
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { filters.recording }, set: { changeHistory($0) })) {
+                    SettingsLabel("Record recent queries", systemImage: "clock")
+                }
+                Button(role: .destructive) { confirmClear = true } label: {
+                    SettingsLabel("Clear recent queries", systemImage: "trash", tint: .red)
+                }.disabled(!filters.recording)
+            } header: { Text("Privacy") } footer: {
+                Text("Keeps up to 500 queries in memory. Turning this off clears the history without affecting statistics.")
+            }
+            .disabled(historyBusy)
+            .confirmationDialog("Clear recent queries?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Clear", role: .destructive) { changeHistory(nil) }
+            }
+            .alert("Could not confirm history change", isPresented: $historyFailed) {
+                Button("OK", role: .cancel) {}
+            } message: { Text("Check that Local DNS has finished connecting or disconnecting and try again.") }
+
+            Section {
+                NavigationLink { DiagnosticsView() } label: {
+                    SettingsLabel("Diagnostics", systemImage: "stethoscope")
+                }
             }
 
             Section {

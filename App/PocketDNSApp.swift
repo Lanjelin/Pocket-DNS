@@ -116,6 +116,18 @@ final class TunnelModel: ObservableObject {
             stats = QueryStatsStore.read()
         }
     }
+    func changeHistory(_ enabled: Bool?) async -> Bool {
+        switch manager?.connection.status {
+        case .connected:
+            let command = enabled.map { $0 ? FilterStore.enableRecent : FilterStore.disableRecent } ?? FilterStore.clearRecent
+            return await message(command) == Data("ok".utf8)
+        case .disconnected, .invalid, nil:
+            guard status == .off else { return false }
+            return enabled.map { FilterStore.setRecording($0) } ?? true
+        default: return false
+        }
+    }
+
     func resetStats() async -> Bool {
         switch manager?.connection.status {
         case .connected:
@@ -228,14 +240,10 @@ struct ContentView: View {
                                       showBlocked: filters.settings.enabled && filters.entries > 0,
                                       live: model.status == .active)
                     }
-                    HomeLink(title: "Filters", subtitle: "Blocklists, custom rules & recent queries",
+                    HomeLink(title: "Filters", subtitle: "Blocklists & custom rules",
                              systemImage: "line.3.horizontal.decrease.circle.fill", tint: .teal) { FiltersView() }
-                    HomeLink(title: "Settings", subtitle: "Home screen, statistics & about",
-                             systemImage: "gearshape.fill", tint: .gray) { SettingsView() }
-                    Text("DNS only. Does not encrypt your traffic.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    HomeLink(title: "Recent queries", subtitle: "Search lookups, block or allow domains",
+                             systemImage: "clock.arrow.circlepath", tint: .blue) { RecentView() }
                 }
                 .frame(maxWidth: 500)
                 .padding(.horizontal, 20)
@@ -243,6 +251,7 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .onAppear { filters.discardRecent() }
             .task(id: showStats) {
                 // Refresh while the home screen is visible; cancelled when it is covered.
                 while showStats, !Task.isCancelled {
@@ -256,11 +265,11 @@ struct ContentView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
-                        DebugView()
+                        SettingsView()
                     } label: {
-                        Label("Debug", systemImage: "ladybug").labelStyle(.iconOnly)
+                        Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
                     }
-                    .accessibilityLabel("Debug")
+                    .accessibilityLabel("Settings")
                 }
             }
         }
@@ -339,7 +348,7 @@ struct ContentView: View {
     }
 }
 
-private struct DebugView: View {
+struct DiagnosticsView: View {
     @State private var stabilityText = ""
     @State private var copiedLog = false
     @State private var logRevision = 0
@@ -419,7 +428,7 @@ private struct DebugView: View {
                 output(model.probe)
             }
         }
-        .navigationTitle("Debug")
+        .navigationTitle("Diagnostics")
         .onAppear(perform: refreshLog)
         .task { await model.refreshStats() }
     }

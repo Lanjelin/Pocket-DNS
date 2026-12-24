@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Foundation
 
 // AdGuard HostlistsRegistry: the same catalogue AdGuard Home offers under "Add blocklist".
@@ -27,6 +28,7 @@ struct FilterSettings: Codable {
 
 struct RecentQuery: Identifiable, Hashable {
     let id = UUID()
+    let failed: Bool, slow: Bool
     let name: String, type: String, decision: String, list: String?
     let timestamp: Date?, outcome: String, rcode: String?, records: String?, duration: String?, transport: String?, delivery: String?
 
@@ -35,6 +37,8 @@ struct RecentQuery: Identifiable, Hashable {
     var timeLabel: String { timestamp?.formatted(date: .omitted, time: .standard) ?? "—" }
 
     init(_ row: [String: String]) {
+        failed = row["failed"] == "1"
+        slow = row["slow"] == "1"
         name = row["name"] ?? "?"
         type = row["type"] ?? "?"
         decision = row["decision"] ?? "pass"
@@ -217,11 +221,26 @@ final class FilterModel: ObservableObject {
         status = base + (reloaded ? " · VPN reloaded" : " · applies when the VPN starts") + (errors.isEmpty ? "" : " · \(errors.count) download problem(s)")
     }
 
+    @Published var recording = FilterStore.recording
+    @Published var recentError = false
+    private var revision = 0
+
+    func discardRecent() {
+        revision += 1
+        recent = []
+        recentError = false
+    }
+
     func loadRecent() async {
-        guard let data = await tunnel?.message(FilterStore.recentMessage),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else {
-            recent = []; status = "Recent queries need the VPN running."; return
+        guard recording else { discardRecent(); return }
+        revision += 1
+        let request = revision
+        let data = await tunnel?.message(FilterStore.recentMessage)
+        guard request == revision, !Task.isCancelled else { return }
+        guard let data, let rows = try? JSONDecoder().decode([[String: String]].self, from: data) else {
+            recent = []; recentError = true; return
         }
+        recentError = false
         recent = rows.map(RecentQuery.init)
     }
 }
@@ -254,7 +273,6 @@ struct FiltersView: View {
                 NavigationLink("Browse catalogue") { CatalogueView() }
                 NavigationLink("Add list by URL") { AddListView() }
                 NavigationLink("Custom rules") { RulesView() }
-                NavigationLink("Recent queries") { RecentView() }
             }
         }
         .navigationTitle("Filters")
@@ -339,10 +357,41 @@ struct RulesView: View {
 
 struct RecentView: View {
     @EnvironmentObject var filters: FilterModel
+    @EnvironmentObject var model: TunnelModel
+    @State private var search = ""
+    @State private var scope = Scope.all
+    enum Scope: String, CaseIterable { case all = "All", blocked = "Blocked", failed = "Failed", slow = "Slow" }
+
+    private var results: [RecentQuery] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return filters.recent.filter { q in
+            guard term.isEmpty || q.name.localizedCaseInsensitiveContains(term) else { return false }
+            switch scope {
+            case .all: return true
+            case .blocked: return q.decision == "block"
+            case .failed: return q.failed
+            case .slow: return q.slow
+            }
+        }
+    }
+
     var body: some View {
+        let matches = results
         List {
-            if filters.recent.isEmpty { Text("No queries yet. Needs the VPN running; kept in memory only, last 200.").foregroundStyle(.secondary) }
-            ForEach(filters.recent) { q in
+            if !filters.recording {
+                Text("Recording is off. Turn it on in Settings → Privacy.")
+            } else if filters.recentError {
+                Text("Couldn’t load queries. Check that Local DNS is active and pull to refresh.")
+            } else if filters.recent.isEmpty {
+                Text("No queries yet. Pull to refresh.")
+            } else {
+                Picker("Show queries", selection: $scope) {
+                    ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                if scope == .slow { Text("Answers that took at least one second").font(.footnote) }
+                if matches.isEmpty { Text("No matching queries").foregroundStyle(.secondary) }
+            }
+            ForEach(matches) { q in
                 NavigationLink {
                     Form {
                         Section("Query") {
@@ -368,15 +417,22 @@ struct RecentView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(q.name).font(.system(.body, design: .monospaced))
-                        Text("\(q.timeLabel) · \(q.typeLabel) · \(q.outcome)").font(.caption).foregroundStyle(.secondary)
+                        Text("\(q.timeLabel) · \(q.typeLabel) · \(q.outcome)").font(.caption)
+                            .foregroundColor(q.decision == "block" ? .red : q.failed ? .orange : .secondary)
                     }
+                }
+                .contextMenu {
+                    Button("Copy domain", systemImage: "doc.on.doc") { UIPasteboard.general.string = q.name }
                 }
                 .swipeActions(edge: .trailing) { Button("Block") { filters.addRule(name: q.name, allow: false) }.tint(.red) }
                 .swipeActions(edge: .leading) { Button("Allow") { filters.addRule(name: q.name, allow: true) }.tint(.green) }
             }
         }
         .navigationTitle("Recent queries")
-        .task { await filters.loadRecent() }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search domains")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .task(id: model.status) { await filters.loadRecent() }
         .refreshable { await filters.loadRecent() }
     }
 }
