@@ -84,8 +84,8 @@ install anything.
 The TCP wire test also runs on Linux: build the bridge with
 `cc -shared -fPIC` instead of `xcrun clang -dynamiclib` (see the script).
 
-On the phone, **Debug → Resolver test** checks recursion and DNSSEC without
-the VPN, and **Debug → Verification** tests TCP through the running tunnel
+On the phone, **Settings → Diagnostics → Resolver test** checks recursion and DNSSEC without
+the VPN, and **Settings → Diagnostics → Verification** tests TCP through the running tunnel
 plus isolated IPv4-only and IPv6-only recursion. A Debug build launched with
 `--resolver-smoke` runs the resolver test at start-up and writes
 `Documents/resolver-smoke.json`; this hook is compiled out of Release.
@@ -149,7 +149,7 @@ lookups with exactly-once callbacks. DNS64 answer synthesis for client apps is
 Real queries act as a passive watchdog: three resolver timeouts within 60 s,
 with no successful reply in between, rebuild the resolver (at most once per
 five minutes). Path changes reset this evidence. No synthetic probes are sent.
-**Debug → Stability log** keeps the last 200 tunnel events (start/stop, path
+**Settings → Diagnostics → Stability log** keeps the last 200 tunnel events (start/stop, path
 changes, fallbacks, watchdog actions) without names, packets or addresses.
 
 ### Filtering
@@ -162,7 +162,7 @@ names get `0.0.0.0` / `::` (no data for other types). Filtering applies
 before the resolver cache, so newly blocked names take effect immediately.
 
 ### Data kept on the device
-- Recent queries: last 200, tunnel memory only, gone when the tunnel stops.
+- Recent queries: up to 500 (wire replies over 4 KiB retain only the header and question), tunnel memory only, gone when the tunnel stops.
 - Statistics: hourly counts for 48 h (queries, blocked, answered, timed out,
   DNSSEC rejected, other failures, DNSSEC-signed, reply-time histogram). No
   names. "Answered" means NOERROR or NXDOMAIN; SERVFAIL and REFUSED count as

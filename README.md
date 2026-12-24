@@ -25,7 +25,7 @@ Pi-hole use. No server, account or subscription.
 - **Blocklists.** Pick lists from the AdGuard catalogue, add any hosts file,
   domain list or adblock-style list by URL, and write your own block and
   allow rules. Blocked names resolve to `0.0.0.0` / `::`.
-- **Recent queries.** See the last 200 lookups and block or allow a domain
+- **Recent queries.** Search the last 500 lookups and block or allow a domain
   with a swipe. Kept in memory only.
 - **At-a-glance statistics** (optional): queries, blocked, answered and
   typical reply time for the last 24 hours.
@@ -92,8 +92,11 @@ iOS displays any packet tunnel; it does not mean your traffic is encrypted.
 1. Tap **Enable DNS** and allow the VPN configuration the first time.
 2. Optional: open **Filters**, turn on filtering and choose lists from
    **Browse catalogue**, or add your own.
-3. **Settings** has the statistics toggle and information about the app.
-4. **Debug** (the bug icon) has counters, a lookup and port test, the
+3. **Recent queries** lets you search by domain and filter blocked, failed
+   or slow queries. Pull to refresh, hold to copy, or swipe to block or allow.
+4. Tap the **Settings** gear to clear history or turn recording off.
+   Turning it off clears history without resetting aggregate statistics.
+5. **Settings → Diagnostics** has counters, a lookup and port test, the
    stability log and resolver tests, useful when reporting a problem.
 
 ## Building
