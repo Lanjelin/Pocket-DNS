@@ -89,7 +89,7 @@ iOS displays any packet tunnel; it does not mean your traffic is encrypted.
   apps to be signed by paid developer accounts.
 
 ## Using it
-1. Tap **Enable DNS** and allow the VPN configuration the first time.
+1. Tap **Enable DNS**, read the introduction and tap **Get started** to allow the VPN configuration the first time.
 2. Optional: open **Filters**, turn on filtering and choose lists from
    **Browse catalogue**, or add your own.
 3. **Recent queries** lets you search by domain and filter blocked, failed
@@ -98,6 +98,16 @@ iOS displays any packet tunnel; it does not mean your traffic is encrypted.
    Turning it off clears history without resetting aggregate statistics.
 5. **Settings → Diagnostics** has counters, a lookup and port test, the
    stability log and resolver tests, useful when reporting a problem.
+
+Tap the statistics card for a breakdown of the last 24 hours. An amber
+warning means repeated failures across several domain suffixes. This can
+indicate a restrictive network, not necessarily a DNS block. Two consecutive
+successful lookups clear the warning. No queries are forwarded elsewhere.
+
+**Filters → Check domain** tests saved rules locally, showing the matching
+list and pattern. You can pause filtering for five minutes without stopping
+DNS. Restarting the tunnel ends the pause. List dates come from cached
+downloads; copies at least a week old are highlighted after updating.
 
 ## Building
 Short version, on a Mac:
