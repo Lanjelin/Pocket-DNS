@@ -49,6 +49,9 @@ While Pocket DNS is on, the VPN icon shows in the status bar. That is how
 iOS displays any packet tunnel; it does not mean your traffic is encrypted.
 
 ## Privacy
+- **Optional tips:** Settings → About → Buy me a coffee offers one-time tips.
+  Apple handles prices and purchases through StoreKit. No DNS data is included
+  in purchase requests. All features are free with or without a tip.
 - **No Pocket DNS servers.** There is nothing to log in to and nothing that
   collects your data. No analytics, no crash reporting, no remote logging.
 - **What leaves the phone:** DNS questions, sent by Unbound straight to the

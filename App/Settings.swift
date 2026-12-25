@@ -89,6 +89,9 @@ struct SettingsView: View {
                 SettingsLink("Send feedback", systemImage: "exclamationmark.bubble", destination: AppLinks.feedback)
                 SettingsLink("Source code", systemImage: "chevron.left.forwardslash.chevron.right", destination: AppLinks.source)
                 SettingsLink("Privacy", systemImage: "hand.raised", destination: AppLinks.privacy)
+                NavigationLink { CoffeeView() } label: {
+                    SettingsLabel("Buy me a coffee", systemImage: "cup.and.saucer")
+                }
             } header: { Text("About") } footer: {
                 VStack(spacing: 6) {
                     Text("Made with \(Text(Image(systemName: "heart.fill")).foregroundStyle(.pink)) for the open-source community")

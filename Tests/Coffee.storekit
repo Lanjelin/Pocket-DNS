@@ -1,0 +1,46 @@
+{
+  "identifier": "19DC8721",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "0.99",
+      "familyShareable": false,
+      "internalID": "10001",
+      "localizations": [
+        {
+          "description": "An optional one-time tip for Pocket DNS.",
+          "displayName": "A small coffee",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "coffee.small",
+      "referenceName": "Small coffee",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "10002",
+      "localizations": [
+        {
+          "description": "An optional one-time tip for Pocket DNS.",
+          "displayName": "A large coffee",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "coffee.large",
+      "referenceName": "Large coffee",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_failTransactionsEnabled": false
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

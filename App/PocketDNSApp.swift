@@ -9,9 +9,10 @@ import Security
 struct PocketDNSApp: App {
     @StateObject private var model = TunnelModel()
     @StateObject private var filters = FilterModel()
+    @StateObject private var tips = TipStore()
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(model).environmentObject(filters)
+            ContentView().environmentObject(tips).environmentObject(model).environmentObject(filters)
                 .onAppear { filters.tunnel = model }
         }
     }

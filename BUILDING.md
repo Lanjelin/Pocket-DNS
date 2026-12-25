@@ -178,3 +178,16 @@ Statistics and the stability log are excluded from backup.
 - Long-running battery and memory measurements are still open.
 - Apple's guidance (TN3120) discourages packet tunnels used only to intercept
   DNS; App Review acceptance is not established.
+
+## Testing optional tips
+
+In Xcode, choose Product → Scheme → Edit Scheme → Run → Options → StoreKit
+Configuration → Coffee.storekit. Run from Xcode and open Settings → About →
+Buy me a coffee. Test both prices, cancellation, repeated tips and pending
+approval. These local transactions do not charge anyone. Set the configuration
+back to None before testing the App Store sandbox.
+
+For distribution create two consumable products in App Store Connect:
+`coffee.small` (US $0.99) and `coffee.large` (US $4.99). Supply localized
+names and descriptions. The app displays Apple's prices, not the test file's.
+The catalog is not bundled with the app. Forks need their own products.
