@@ -64,6 +64,23 @@ final class TunnelModel: ObservableObject {
         default: status = .off
         }
     }
+    var needsIntroduction: Bool { manager == nil }
+    @Published var activity: TunnelActivity?
+    private var activityRevision = 0
+
+    @discardableResult
+    func refreshActivity(_ command: String = "activity") async -> Bool {
+        activityRevision += 1
+        let revision = activityRevision
+        guard status == .active, let data = await message(command),
+              let value = try? JSONDecoder().decode(TunnelActivity.self, from: data) else {
+            if revision == activityRevision { activity = nil }
+            return false
+        }
+        if revision == activityRevision && status == .active { activity = value }
+        return true
+    }
+
     func enable() {
         guard !busy, status == .off else { return }
         busy = true; detail = ""
@@ -228,6 +245,7 @@ struct ContentView: View {
     @EnvironmentObject var filters: FilterModel
     @AppStorage(AppSettings.showHomeStats) private var showStats = true
 
+    @State private var introduction = false
     private var displayedStatus: TunnelStatus { model.busy ? .starting : model.status }
 
     var body: some View {
@@ -236,9 +254,11 @@ struct ContentView: View {
                 VStack(spacing: 16) {
                     statusCard
                     if showStats {
-                        HomeStatsCard(summary: model.stats.summary(),
+                        NavigationLink { StatisticsView() } label: {
+                            HomeStatsCard(summary: model.stats.summary(),
                                       showBlocked: filters.settings.enabled && filters.entries > 0,
-                                      live: model.status == .active)
+                                          live: model.status == .active)
+                        }.buttonStyle(.plain)
                     }
                     HomeLink(title: "Filters", subtitle: "Blocklists & custom rules",
                              systemImage: "line.3.horizontal.decrease.circle.fill", tint: .teal) { FiltersView() }
@@ -252,6 +272,33 @@ struct ContentView: View {
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .onAppear { filters.discardRecent() }
+            .sheet(isPresented: $introduction) {
+                NavigationStack {
+                    List {
+                        Section("On this device") {
+                            Label("Pocket DNS looks up domain names directly, without a forwarding service.", systemImage: "iphone")
+                            Label("DNSSEC verifies answers for signed domains.", systemImage: "checkmark.shield")
+                            Label("Optional filters block unwanted domains.", systemImage: "line.3.horizontal.decrease.circle")
+                        }
+                        Section("Why VPN permission?") {
+                            Text("iOS uses a local VPN to send DNS requests to Pocket DNS. It does not hide your IP address or encrypt your traffic.")
+                            Text("Some networks block direct DNS lookups. If that happens, stop Local DNS to use the network’s DNS again.")
+                        }
+                        Button("Get started") {
+                            introduction = false
+                            model.enable()
+                        }
+                    }
+                    .navigationTitle("Pocket DNS")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { introduction = false } } }
+                }
+            }
+            .task(id: model.status) {
+                while model.status == .active, !Task.isCancelled {
+                    await model.refreshActivity()
+                    try? await Task.sleep(for: .seconds(15))
+                }
+            }
             .task(id: showStats) {
                 // Refresh while the home screen is visible; cancelled when it is covered.
                 while showStats, !Task.isCancelled {
@@ -280,7 +327,8 @@ struct ContentView: View {
         let active = state == .active
         let mint = Color(red: 0.53, green: 0.96, blue: 0.79)
         let ink = Color(red: 0.04, green: 0.12, blue: 0.17)
-        let signal = active ? mint : Color.white.opacity(0.72)
+        let limited = active && model.activity?.limited == true
+        let signal = limited ? Color.yellow : active ? mint : Color.white.opacity(0.72)
 
         return VStack(spacing: 16) {
             ZStack {
@@ -290,7 +338,7 @@ struct ContentView: View {
                 if state.isChanging {
                     ProgressView().tint(signal)
                 } else {
-                    Image(systemName: active ? "checkmark.shield.fill" : "power")
+                    Image(systemName: limited ? "exclamationmark.triangle.fill" : active ? "checkmark.shield.fill" : "power")
                         .font(.system(size: 29, weight: .semibold))
                         .foregroundStyle(signal)
                 }
@@ -298,17 +346,17 @@ struct ContentView: View {
             .accessibilityHidden(true)
 
             VStack(spacing: 6) {
-                Text(state.title)
+                Text(limited ? "DNS connectivity limited" : state.title)
                     .font(.title.bold())
                     .accessibilityAddTraits(.isHeader)
-                Text(state.subtitle)
+                Text(limited ? "This network may be blocking DNS lookups" : state.subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.76))
             }
             .multilineTextAlignment(.center)
 
             if state == .off {
-                Button { model.enable() } label: {
+                Button { if model.needsIntroduction { introduction = true } else { model.enable() } } label: {
                     Label("Enable DNS", systemImage: "power")
                         .frame(maxWidth: .infinity)
                 }
@@ -339,7 +387,7 @@ struct ContentView: View {
         .padding(22)
         .frame(maxWidth: .infinity)
         .background(
-            LinearGradient(colors: [active ? Color(red: 0.06, green: 0.28, blue: 0.25)
+            LinearGradient(colors: [limited ? Color(red: 0.55, green: 0.30, blue: 0.02) : active ? Color(red: 0.06, green: 0.28, blue: 0.25)
                                             : Color(red: 0.10, green: 0.20, blue: 0.26), ink],
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 28)
@@ -367,24 +415,7 @@ struct DiagnosticsView: View {
                 Button("Refresh counters") { model.refreshDiagnostics(); Task { await model.refreshStats() } }
                 output(model.diagnostics.isEmpty ? "No counters loaded." : model.diagnostics)
             }
-            Section {
-                let day = model.stats.summary()
-                LabeledContent("Queries", value: day.queries.formatted())
-                LabeledContent("Blocked", value: day.blocked.formatted())
-                LabeledContent("Answered", value: day.answered.formatted())
-                LabeledContent("Truncated", value: day.truncated.formatted())
-                LabeledContent("Timed out", value: day.timedOut.formatted())
-                LabeledContent("Server failures", value: day.otherFailures.formatted())
-                LabeledContent("DNSSEC rejected", value: day.bogus.formatted())
-                LabeledContent("Slow (1 s or more)", value: day.slow.formatted())
-                LabeledContent("Median reply", value: day.medianLatencyMs.map(Self.milliseconds) ?? "–")
-                LabeledContent("Average reply", value: day.averageLatencyMs.map(Self.milliseconds) ?? "–")
-                LabeledContent("DNSSEC-signed answers", value: day.secureShare.map {
-                    "\(day.secure.formatted()) · \($0.formatted(.percent.precision(.fractionLength(1))))"
-                } ?? "–")
-            } header: { Text("Last 24 hours") } footer: {
-                Text("Answered means a normal reply or \"no such domain\"; reply times cover answered lookups only. Server failures include SERVFAIL and REFUSED. Signed answers were proven genuine with DNSSEC; many large sites don't sign their domains, so a low share is normal.")
-            }
+            DailyBreakdown()
             Section("Network tools") {
                 NavigationLink("Lookup & port test") { NetworkDiagnosticView() }
             }
@@ -431,11 +462,6 @@ struct DiagnosticsView: View {
         .navigationTitle("Diagnostics")
         .onAppear(perform: refreshLog)
         .task { await model.refreshStats() }
-    }
-
-    private static func milliseconds(_ ms: Double) -> String {
-        ms >= 1000 ? (ms / 1000).formatted(.number.precision(.fractionLength(2))) + " s"
-                   : ms.formatted(.number.precision(.fractionLength(ms < 10 ? 1 : 0))) + " ms"
     }
 
     private func refreshLog() {
@@ -701,3 +727,50 @@ private enum NetworkDiagnostic {
         }
     }
 }
+
+private struct StatisticsView: View {
+    @EnvironmentObject var model: TunnelModel
+    var body: some View {
+        List {
+            DailyBreakdown()
+            Section("Reading the home card") {
+                Text("Answered is the share of successful lookups, excluding blocked requests and truncated replies. A truncated reply asks the client to try again over TCP.")
+                Text("Typical reply is the estimated median: roughly half of answers arrived faster. The average is more affected by long waits.")
+                Text("Blocked counts requests stopped by your filters. Slow counts successful replies taking at least one second.")
+            }
+        }
+        .navigationTitle("Statistics")
+        .task { await model.refreshStats() }
+        .refreshable { await model.refreshStats() }
+    }
+}
+
+private struct DailyBreakdown: View {
+    @EnvironmentObject var model: TunnelModel
+    var body: some View {
+            Section {
+                let day = model.stats.summary()
+                LabeledContent("Queries", value: day.queries.formatted())
+                LabeledContent("Blocked", value: day.blocked.formatted())
+                LabeledContent("Answered", value: day.answered.formatted())
+                LabeledContent("Truncated", value: day.truncated.formatted())
+                LabeledContent("Timed out", value: day.timedOut.formatted())
+                LabeledContent("Server failures", value: day.otherFailures.formatted())
+                LabeledContent("DNSSEC rejected", value: day.bogus.formatted())
+                LabeledContent("Slow (1 s or more)", value: day.slow.formatted())
+                LabeledContent("Median reply", value: day.medianLatencyMs.map(Self.milliseconds) ?? "–")
+                LabeledContent("Average reply", value: day.averageLatencyMs.map(Self.milliseconds) ?? "–")
+                LabeledContent("DNSSEC-signed answers", value: day.secureShare.map {
+                    "\(day.secure.formatted()) · \($0.formatted(.percent.precision(.fractionLength(1))))"
+                } ?? "–")
+            } header: { Text("Last 24 hours") } footer: {
+                Text("Answered means a normal reply or \"no such domain\"; reply times cover answered lookups only. Server failures include SERVFAIL and REFUSED. Signed answers were proven genuine with DNSSEC; many large sites don't sign their domains, so a low share is normal.")
+            }
+    }
+
+    private static func milliseconds(_ ms: Double) -> String {
+        ms >= 1000 ? (ms / 1000).formatted(.number.precision(.fractionLength(2))) + " s"
+                   : ms.formatted(.number.precision(.fractionLength(ms < 10 ? 1 : 0))) + " ms"
+    }
+
+ }
