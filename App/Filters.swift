@@ -459,6 +459,9 @@ struct RecentView: View {
                 }
                 .contextMenu {
                     Button("Copy domain", systemImage: "doc.on.doc") { UIPasteboard.general.string = q.name }
+                    Divider()
+                    Button("Block domain", systemImage: "nosign") { filters.addRule(name: q.name, allow: false) }
+                    Button("Allow domain", systemImage: "checkmark.circle") { filters.addRule(name: q.name, allow: true) }
                 }
                 .swipeActions(edge: .trailing) { Button("Block") { filters.addRule(name: q.name, allow: false) }.tint(.red) }
                 .swipeActions(edge: .leading) { Button("Allow") { filters.addRule(name: q.name, allow: true) }.tint(.green) }
