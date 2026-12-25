@@ -245,7 +245,7 @@ final class FilterSet: @unchecked Sendable {
     }
 
     /// `name` in presentation form, any case, with or without trailing dot.
-    func decide(_ name: String) -> Decision {
+    func decide(_ name: String, explain: ((String) -> Void)? = nil) -> Decision {
         var b = Array(name.utf8)
         if b.last == 46 { b.removeLast() }
         for i in b.indices where (65...90).contains(b[i]) { b[i] += 32 }
@@ -257,7 +257,16 @@ final class FilterSet: @unchecked Sendable {
         return data.withUnsafeBytes { raw -> Decision in
             for tier in 0..<4 {
                 var hit = find(tables[tier * 2], full, raw)
-                if hit == nil { for h in suffixes { if let l = find(tables[tier * 2 + 1], h, raw) { hit = l; break } } }
+                if hit != nil { explain?("Exact: " + String(decoding: b, as: UTF8.self)) }
+                if hit == nil {
+                    for i in suffixes.indices {
+                        if let l = find(tables[tier * 2 + 1], suffixes[i], raw) {
+                            hit = l
+                            explain?("Domain and subdomains: " + String(decoding: b[starts[i]...], as: UTF8.self))
+                            break
+                        }
+                    }
+                }
                 if hit == nil && !wildcards[tier].isEmpty {
                     var first = wildcards[tier].count
                     for key in suffixes + [0] {
@@ -273,6 +282,7 @@ final class FilterSet: @unchecked Sendable {
                             }
                         }
                     }
+                    if hit != nil { explain?("Wildcard: " + String(decoding: wildcards[tier][first].pattern, as: UTF8.self)) }
                 }
                 if let l = hit { return tier % 2 == 0 ? .allow(list: lists[l]) : .block(list: lists[l]) }
             }

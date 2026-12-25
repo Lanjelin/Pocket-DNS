@@ -11,3 +11,17 @@ final class WildcardIndexTests: XCTestCase {
         XCTAssertEqual(set.decide("ad-123.example.net."), .pass)
     }
 }
+
+extension WildcardIndexTests {
+    func testExplainWinningRule() throws {
+        let input = FilterCompiler.compile([("Local", "||example.org^\n@@||safe*.example.org^\nexact.test")])
+        let set = try XCTUnwrap(FilterSet(data: input.data))
+        var rule = ""
+        XCTAssertEqual(set.decide("SAFE1.example.org.") { rule = $0 }, .allow(list: "Local"))
+        XCTAssertEqual(rule, "Wildcard: safe*.example.org")
+        XCTAssertEqual(set.decide("sub.example.org") { rule = $0 }, .block(list: "Local"))
+        XCTAssertEqual(rule, "Domain and subdomains: example.org")
+        XCTAssertEqual(set.decide("exact.test") { rule = $0 }, .block(list: "Local"))
+        XCTAssertEqual(rule, "Exact: exact.test")
+    }
+}
