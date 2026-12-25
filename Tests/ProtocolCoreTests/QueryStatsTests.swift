@@ -114,3 +114,29 @@ final class QueryStatsTests: XCTestCase {
         XCTAssertEqual(s.timedOut, 0)
     }
 }
+
+final class DNSHealthTests: XCTestCase {
+    func testDiversityAndRecovery() {
+        var health = DNSHealth()
+        for i in 0..<10 { health.observe(.failed, name: "x\(i).one.test", now: Double(i)) }
+        XCTAssertFalse(health.limited)
+        health.observe(.blocked, name: "two.test", now: 10)
+        health.observe(.bogus, name: "three.test", now: 11)
+        XCTAssertFalse(health.limited)
+        health.observe(.timedOut, name: "two.test", now: 12)
+        health.observe(.failed, name: "three.test", now: 13)
+        XCTAssertTrue(health.limited)
+        health.observe(.answered, name: "one.test", now: 14)
+        XCTAssertTrue(health.limited)
+        health.observe(.answered, name: "two.test", now: 15)
+        XCTAssertFalse(health.limited)
+    }
+
+    func testBurstAndExpiry() {
+        var health = DNSHealth()
+        for i in 0..<8 { health.observe(.failed, name: "\(i).test", now: 1) }
+        XCTAssertFalse(health.limited)
+        health.observe(.failed, name: "again.test", now: 70)
+        XCTAssertFalse(health.limited)
+    }
+}

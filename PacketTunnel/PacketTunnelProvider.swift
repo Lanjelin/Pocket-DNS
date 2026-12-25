@@ -44,6 +44,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var nextRecent = 0
     private let formatting = DispatchQueue(label: "local.pocketdns.recent", qos: .utility)
     /// Hourly counts only; flushed to the App Group at most once a minute while queries arrive.
+    private var health = DNSHealth()
+    private var pauseEnd: Date?
+    private var paused: Bool { (pauseEnd ?? .distantPast) > Date() }
     private var stats = QueryStats()
     private var statsFlushPending = false
 
@@ -78,7 +81,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// Returns a synthesized block, or nil to resolve normally.
     private func filtered(_ q: DNSQuestion, transport: String) -> (Data?, [String: String]) {
-        let decision = filter?.decide(q.name) ?? .pass
+        let decision: FilterSet.Decision = paused ? .pass : (filter?.decide(q.name) ?? .pass)
         var entry = ["name": q.name, "type": String(q.type), "decision": "pass",
                      "timestamp": String(Date().timeIntervalSince1970), "transport": transport]
         if let active = trace, q.name.lowercased() == active.host {
@@ -107,6 +110,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let outcome = QueryStats.outcome(blocked: row["decision"] == "block", timedOut: timedOut, bogus: bogus,
                                          error: failed, rcode: rcode,
                                          truncated: wire.count >= 4 && wire[wire.startIndex + 2] & 2 != 0)
+        health.observe(outcome, name: question.name, now: Date().timeIntervalSinceReferenceDate)
         stats.record(outcome: outcome, secure: secure, latencyMs: elapsed)
         if !statsFlushPending {
             statsFlushPending = true
@@ -346,6 +350,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     let sorted = snapshot.sorted { ($0.row["timestamp"] ?? "") > ($1.row["timestamp"] ?? "") }
                     completionHandler?(try? JSONSerialization.data(withJSONObject: sorted.map { $0.formatted() }))
                 }
+                return
+            }
+            if ["activity", "pauseFilters", "resumeFilters"].contains(command) {
+                if command == "pauseFilters" { self.pauseEnd = Date().addingTimeInterval(300) }
+                if command == "resumeFilters" { self.pauseEnd = nil }
+                let activity = TunnelActivity(limited: self.health.limited, pausedUntil: self.paused ? self.pauseEnd : nil)
+                completionHandler?(try? JSONEncoder().encode(activity))
                 return
             }
             if command == FilterStore.statsMessage {

@@ -189,3 +189,34 @@ struct QueryStats: Codable, Equatable, Sendable {
         return result
     }
 }
+
+/// Passive signal, independent of query recording. Only short-lived, salted
+/// hashes of two-label suffixes; not a public suffix or reachability test.
+struct DNSHealth {
+    private var failures: [(time: TimeInterval, site: Int)] = []
+    private var successes = 0
+    private(set) var limited = false
+
+    mutating func observe(_ outcome: QueryStats.Outcome, name: String, now: TimeInterval) {
+        switch outcome {
+        case .answered:
+            successes += 1
+            if successes >= 2 { self = DNSHealth() }
+        case .timedOut, .failed:
+            let labels = name.lowercased().split(separator: ".")
+            guard labels.count >= 2 else { return }
+            successes = 0
+            failures.removeAll { now - $0.time > 60 }
+            if failures.count == 16 { failures.removeFirst() }
+            failures.append((now, labels.suffix(2).joined(separator: ".").hashValue))
+            if failures.count >= 5, now - failures[0].time >= 5,
+               Set(failures.map { $0.site }).count >= 3 { limited = true }
+        default: break
+        }
+    }
+}
+
+struct TunnelActivity: Codable {
+    let limited: Bool
+    let pausedUntil: Date?
+}
