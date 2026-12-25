@@ -22,6 +22,7 @@ struct FilterSettings: Codable {
     var lists: [FilterListRef] = []
     var customRules = ""
     var lastUpdated: Date?
+    var updated: [String: Date]?
     var stats: [String: FilterListStats] = [:]
     var errors: [String: String] = [:]
 }
@@ -174,7 +175,9 @@ final class FilterModel: ObservableObject {
 
     private func applyOnce(download: Bool) async {
         guard let compiledURL = FilterStore.compiled, let cache = listCache else { status = "App Group unavailable"; return }
-        var errors: [String: String] = [:]
+        let selected = Set(settings.lists.map { $0.id })
+        var errors = settings.errors.filter { selected.contains($0.key) }
+        var dates = (settings.updated ?? [:]).filter { selected.contains($0.key) }
         var ids: [String] = []
         var sources: [(name: String, text: String)] = []
         if settings.enabled {
@@ -187,12 +190,15 @@ final class FilterModel: ObservableObject {
                         guard let url = URL(string: ref.url) else { throw URLError(.badURL) }
                         let bytes = try await fetch(url)
                         try await Task.detached { try bytes.write(to: file, options: .atomic) }.value
+                        errors[ref.id] = nil
                     } catch { errors[ref.id] = error.localizedDescription + (FileManager.default.fileExists(atPath: file.path) ? " (using previous copy)" : "") }
                 }
                 let text = await Task.detached { () -> String? in
                     guard let data = try? Data(contentsOf: file) else { return nil }
                     return String(decoding: data, as: UTF8.self)
                 }.value
+                dates[ref.id] = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                if text == nil && errors[ref.id] == nil { errors[ref.id] = "Cannot read cached list" }
                 if let text {
                     ids.append(ref.id)
                     sources.append((ref.name, text))
@@ -212,6 +218,7 @@ final class FilterModel: ObservableObject {
             try await Task.detached { try result.0.data.write(to: compiledURL, options: .atomic) }.value
         } catch { status = "Could not save filter: \(error.localizedDescription)"; return }
         settings.stats = Dictionary(zip(ids, result.0.stats), uniquingKeysWith: { _, last in last })
+        settings.updated = dates
         settings.errors = errors
         if download && settings.enabled && errors.isEmpty { settings.lastUpdated = Date() }
         save()
@@ -246,6 +253,9 @@ final class FilterModel: ObservableObject {
 }
 
 struct FiltersView: View {
+    @EnvironmentObject var model: TunnelModel
+    @State private var pauseError = false
+    @State private var changing = false
     @EnvironmentObject var filters: FilterModel
     var body: some View {
         Form {
@@ -254,6 +264,21 @@ struct FiltersView: View {
                 if filters.working { ProgressView(filters.status) } else if !filters.status.isEmpty { Text(filters.status).font(.footnote) }
                 LabeledContent("Domains in filter", value: filters.entries.formatted())
                 if let date = filters.settings.lastUpdated { LabeledContent("Lists updated", value: date.formatted(.relative(presentation: .named))) }
+                if model.status == .active {
+                    let end = model.activity?.pausedUntil
+                    if let end { Text("Paused until \(end.formatted(date: .omitted, time: .standard)) or tunnel restart").font(.footnote) }
+                    if filters.settings.enabled || end != nil {
+                        Button(end == nil ? "Pause filtering for 5 minutes" : "Resume filtering") {
+                            changing = true
+                            Task {
+                                pauseError = !(await model.refreshActivity(end == nil ? "pauseFilters" : "resumeFilters"))
+                                changing = false
+                            }
+                        }.disabled(changing || filters.working)
+                    }
+                    if pauseError { Text("Could not confirm filter state").foregroundStyle(.orange) }
+                }
+                NavigationLink("Check domain") { DomainCheckView() }.disabled(filters.working || !filters.settings.enabled)
                 Button("Update lists now") { Task { await filters.apply(download: true) } }.disabled(filters.working)
             } footer: { Text("Blocked names get 0.0.0.0 / :: (no data for other types), like AdGuard Home's default mode.") }
             Section("Active lists") {
@@ -261,6 +286,11 @@ struct FiltersView: View {
                 ForEach(filters.settings.lists) { ref in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ref.name)
+                        if let date = filters.settings.updated?[ref.id] {
+                            let stale = Date().timeIntervalSince(date) >= 7 * 86400
+                            Text((stale ? "Over a week old · " : "Updated ") + date.formatted(.relative(presentation: .named)))
+                                .font(.caption).foregroundStyle(stale ? Color.orange : Color.secondary)
+                        }
                         if let s = filters.settings.stats[ref.id] {
                             Text("\(s.rules.formatted()) rules" + (s.unsupported > 0 ? " · \(s.unsupported) unsupported skipped" : "")).font(.caption).foregroundStyle(.secondary)
                         }
@@ -276,6 +306,12 @@ struct FiltersView: View {
             }
         }
         .navigationTitle("Filters")
+        .task(id: model.status) {
+            while model.status == .active, !Task.isCancelled {
+                if !changing { await model.refreshActivity() }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
     }
 }
 
@@ -434,5 +470,57 @@ struct RecentView: View {
         .textInputAutocapitalization(.never)
         .task(id: model.status) { await filters.loadRecent() }
         .refreshable { await filters.loadRecent() }
+    }
+}
+
+private struct DomainCheckView: View {
+    @State private var domain = ""
+    @State private var result = ""
+    @State private var checking = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("example.org", text: $domain)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .disabled(checking)
+                    .onChange(of: domain) { result = "" }
+                    .onSubmit { check() }
+                Button("Check domain") { check() }.disabled(checking)
+                if checking { ProgressView() }
+                if !result.isEmpty { Text(result).textSelection(.enabled) }
+            } footer: {
+                Text("Checks saved rules locally, even while filtering is paused. No DNS request is sent.")
+            }
+        }
+        .navigationTitle("Check domain")
+    }
+
+    private func check() {
+        guard !checking else { return }
+        let input = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let name = FilterParser.normalize(input, wildcard: false),
+              !name.hasSuffix("."), !FilterParser.isIPv4(name),
+              name.split(separator: ".").allSatisfy({ $0.count <= 63 }) else {
+            result = "Enter a domain without a scheme or path. Use Punycode for international names."
+            return
+        }
+        checking = true
+        result = ""
+        Task {
+            result = await Task.detached {
+                guard let url = FilterStore.compiled, let set = FilterSet(contentsOf: url) else {
+                    return "No compiled filter available"
+                }
+                var rule = ""
+                let decision = set.decide(name) { rule = $0 }
+                switch decision {
+                case .pass: return "Allowed · No matching rule"
+                case .allow(let list): return "Allowed by \(list)\n\(rule)"
+                case .block(let list): return "Blocked by \(list)\n\(rule)"
+                }
+            }.value
+            checking = false
+        }
     }
 }
